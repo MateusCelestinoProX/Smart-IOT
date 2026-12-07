@@ -9,7 +9,8 @@ struct ContentView: View {
                 primaryColor: controller.shaderPrimaryColor,
                 secondaryColor: controller.shaderSecondaryColor,
                 brightness: Float(controller.brightness / 100.0),
-                isPoweredOn: controller.isPoweredOn
+                isPoweredOn: controller.isPoweredOn,
+                shaderMode: controller.selectedShader.rawValue
             )
             .ignoresSafeArea()
 
@@ -237,10 +238,32 @@ struct ContentView: View {
     }
 
     private var footerBar: some View {
-        HStack {
-            Text("ID: \(controller.deviceID)")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.5))
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(BinauralShader.allCases) { shader in
+                    Button {
+                        controller.selectedShader = shader
+                    } label: {
+                        HStack {
+                            Text(shader.title)
+                            if controller.selectedShader == shader {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label(controller.selectedShader.title, systemImage: "sparkles")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.10))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
+                    .clipShape(Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
 
             Spacer()
 

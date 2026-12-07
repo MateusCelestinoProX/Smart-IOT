@@ -9,6 +9,24 @@ enum BulbMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum BinauralShader: Int32, CaseIterable, Identifiable {
+    case softAurora = 0
+    case plasmaWave = 1
+    case darkVeil = 2
+    case sideRays = 3
+
+    var id: Int32 { rawValue }
+
+    var title: String {
+        switch self {
+        case .softAurora: "Soft Aurora"
+        case .plasmaWave: "Plasma Wave"
+        case .darkVeil: "Dark Veil"
+        case .sideRays: "Side Rays"
+        }
+    }
+}
+
 struct AuroraPreset: Identifiable {
     let id = UUID()
     let name: String
@@ -43,6 +61,7 @@ final class BulbController {
 
     var isPoweredOn = true
     var mode: BulbMode = .colour
+    var selectedShader: BinauralShader = .softAurora
     var brightness: Double = 85        // 1...100
     var kelvinPct: Double = 50         // 0 (2700K) ... 100 (6500K)
     var hue: Double = 265              // 0...360

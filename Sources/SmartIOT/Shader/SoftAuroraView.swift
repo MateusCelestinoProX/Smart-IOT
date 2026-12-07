@@ -21,6 +21,7 @@ struct SoftAuroraUniforms {
     var uMouseInfluence: Float
     var uEnableMouse: Float
     var uPowerMix: Float
+    var uShaderMode: Int32
 }
 
 struct SoftAuroraView: NSViewRepresentable {
@@ -28,7 +29,8 @@ struct SoftAuroraView: NSViewRepresentable {
     var secondaryColor: SIMD3<Float>
     var brightness: Float
     var isPoweredOn: Bool
-    var speed: Float = 0.55
+    var shaderMode: Int32 = 0
+    var speed: Float = 0.65
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -149,22 +151,23 @@ struct SoftAuroraView: NSViewRepresentable {
             var uniforms = SoftAuroraUniforms(
                 uTime: elapsed,
                 uSpeed: parent.speed,
-                uScale: 1.45,
-                uBrightness: max(0.35, currentBrightness * 1.45),
+                uScale: 1.35,
+                uBrightness: max(0.55, currentBrightness * 1.75),
                 uColor1: currentColor1,
-                uNoiseFreq: 1.55,
+                uNoiseFreq: 1.45,
                 uColor2: currentColor2,
-                uNoiseAmp: 0.72,
+                uNoiseAmp: 0.78,
                 uResolution: SIMD2<Float>(Float(view.drawableSize.width), Float(view.drawableSize.height)),
                 uMouse: currentMouse,
-                uBandHeight: 0.42,
-                uBandSpread: 1.35,
+                uBandHeight: 0.50,
+                uBandSpread: 1.05,
                 uOctaveDecay: 0.48,
                 uLayerOffset: 0.65,
-                uColorSpeed: 0.65,
-                uMouseInfluence: 0.14,
+                uColorSpeed: 0.75,
+                uMouseInfluence: 0.16,
                 uEnableMouse: 1.0,
-                uPowerMix: currentPowerMix
+                uPowerMix: currentPowerMix,
+                uShaderMode: parent.shaderMode
             )
 
             encoder.setRenderPipelineState(pipelineState)

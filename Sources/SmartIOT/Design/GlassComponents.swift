@@ -32,11 +32,13 @@ struct BinauralGlassPanel<Content: View>: View {
             .padding(padding)
             .background {
                 ZStack {
-                    VisualEffectBlur(material: .hudWindow, blendingMode: .withinWindow)
-                    Color(red: 20 / 255, green: 6 / 255, blue: 10 / 255).opacity(0.24)
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .opacity(0.32)
+                    Color(red: 16 / 255, green: 6 / 255, blue: 14 / 255).opacity(0.34)
                     if accentGlow != .clear {
                         LinearGradient(
-                            colors: [accentGlow.opacity(0.14), .clear],
+                            colors: [accentGlow.opacity(0.16), .clear],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )

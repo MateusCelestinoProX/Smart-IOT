@@ -20,6 +20,7 @@ struct Uniforms {
     float uMouseInfluence;
     float uEnableMouse;
     float uPowerMix;
+    int uShaderMode; // 0: SoftAurora, 1: PlasmaWave, 2: DarkVeil, 3: SideRays
 };
 
 struct VertexOut {
@@ -126,43 +127,90 @@ static float auroraGlow(float t, float2 shift, float2 fragCoord, constant Unifor
         freq *= 2.0;
     }
 
-    float yBand = uv.y * 10.0 - u.uBandHeight * 10.0;
-    return 0.3 * max(exp(u.uBandSpread * (1.0 - 1.1 * abs(noiseVal + yBand))), 0.0);
+    float yBand = uv.y * 6.0 - u.uBandHeight * 6.0;
+    return 0.48 * max(exp(u.uBandSpread * (1.0 - 0.85 * abs(noiseVal + yBand))), 0.0);
+}
+
+static float3 renderSoftAurora(float2 uv, float2 fragCoord, float2 shift, constant Uniforms& u) {
+    float t = u.uSpeed * 0.45 * u.uTime;
+    float glow1 = auroraGlow(t, shift, fragCoord, u);
+    float glow2 = auroraGlow(t + u.uLayerOffset, shift * 1.3, fragCoord, u);
+
+    float3 gradient1 = cosineGradient(
+        uv.x + u.uTime * u.uSpeed * 0.22 * u.uColorSpeed,
+        float3(0.5), float3(0.5), float3(1.0), float3(0.3, 0.20, 0.20)
+    );
+    float3 gradient2 = cosineGradient(
+        uv.y + u.uTime * u.uSpeed * 0.14 * u.uColorSpeed,
+        float3(0.5), float3(0.5), float3(2.0, 1.0, 0.0), float3(0.5, 0.20, 0.25)
+    );
+
+    float3 col = 1.25 * glow1 * gradient1 * u.uColor1;
+    col += 1.20 * glow2 * gradient2 * u.uColor2;
+    return col;
+}
+
+static float3 renderPlasmaWave(float2 uv, float2 shift, constant Uniforms& u) {
+    float2 p = (uv - 0.5 + shift * 0.5) * 3.2;
+    float t = u.uTime * u.uSpeed * 0.65;
+    float v = 0.0;
+    v += sin(p.x * 1.4 + t);
+    v += sin((p.y * 1.6 + t) * 0.8);
+    v += sin((p.x + p.y + t) * 0.9);
+    float cx = p.x + 0.5 * sin(t * 0.5);
+    float cy = p.y + 0.5 * cos(t * 0.35);
+    v += sin(sqrt(cx * cx + cy * cy + 1.0) * 1.8 - t);
+    float wave = 0.5 + 0.5 * sin(v * 1.4);
+    float ridge = pow(wave, 1.5);
+    return mix(u.uColor2 * 0.45, u.uColor1 * 1.35, ridge) * (0.55 + 0.65 * wave);
+}
+
+static float3 renderDarkVeil(float2 uv, float2 shift, constant Uniforms& u) {
+    float2 p = uv + shift * 0.4;
+    float t = u.uTime * u.uSpeed * 0.38;
+    float n1 = perlin3D(1.0, 2.2, p.x, p.y, t);
+    float n2 = perlin3D(0.6, 4.1, p.x + n1 * 0.35, p.y - n1 * 0.25, t * 1.2);
+    float fold1 = smoothstep(0.0, 0.75, 0.5 + 0.5 * sin((p.y * 4.0 + n1 * 3.5 + t)));
+    float fold2 = smoothstep(0.1, 0.9, 0.5 + 0.5 * cos((p.x * 3.2 + n2 * 3.0 - t * 0.8)));
+    return u.uColor1 * fold1 * 1.1 + u.uColor2 * fold2 * 0.95;
+}
+
+static float3 renderSideRays(float2 uv, float2 shift, constant Uniforms& u) {
+    float2 p = uv + shift * 0.3;
+    float t = u.uTime * u.uSpeed * 0.5;
+    float angle1 = atan2(p.y - 0.1, p.x + 0.15);
+    float angle2 = atan2(1.1 - p.y, 1.15 - p.x);
+    float ray1 = pow(max(0.0, 0.55 + 0.45 * sin(angle1 * 11.0 + t * 1.3 + sin(p.x * 3.0))), 2.2);
+    float ray2 = pow(max(0.0, 0.55 + 0.45 * cos(angle2 * 9.0 - t * 1.1 + cos(p.y * 3.0))), 2.2);
+    float falloff1 = exp(-length(p - float2(0.0, 0.15)) * 1.15);
+    float falloff2 = exp(-length(p - float2(1.0, 0.85)) * 1.15);
+    return u.uColor1 * ray1 * falloff1 * 2.1 + u.uColor2 * ray2 * falloff2 * 2.1;
 }
 
 fragment float4 softAuroraFragment(VertexOut in [[stage_in]], constant Uniforms& u [[buffer(0)]]) {
     float2 fragCoord = in.position.xy;
     float2 uv = fragCoord / max(u.uResolution, float2(1.0));
-    float t = u.uSpeed * 0.4 * u.uTime;
 
     float2 shift = float2(0.0);
     if (u.uEnableMouse > 0.5) {
         shift = (u.uMouse - 0.5) * u.uMouseInfluence;
     }
 
-    float glow1 = auroraGlow(t, shift, fragCoord, u);
-    float glow2 = auroraGlow(t + u.uLayerOffset, shift, fragCoord, u);
+    float3 col;
+    if (u.uShaderMode == 1) {
+        col = renderPlasmaWave(uv, shift, u);
+    } else if (u.uShaderMode == 2) {
+        col = renderDarkVeil(uv, shift, u);
+    } else if (u.uShaderMode == 3) {
+        col = renderSideRays(uv, shift, u);
+    } else {
+        col = renderSoftAurora(uv, fragCoord, shift, u);
+    }
 
-    float3 gradient1 = cosineGradient(
-        uv.x + u.uTime * u.uSpeed * 0.2 * u.uColorSpeed,
-        float3(0.5), float3(0.5), float3(1.0), float3(0.3, 0.20, 0.20)
-    );
-    float3 gradient2 = cosineGradient(
-        uv.x + u.uTime * u.uSpeed * 0.1 * u.uColorSpeed,
-        float3(0.5), float3(0.5), float3(2.0, 1.0, 0.0), float3(0.5, 0.20, 0.25)
-    );
+    col *= u.uBrightness * mix(0.22, 1.0, u.uPowerMix);
 
-    float3 col = 0.99 * glow1 * gradient1 * u.uColor1;
-    col += 0.99 * glow2 * gradient2 * u.uColor2;
-    col *= u.uBrightness * mix(0.18, 1.0, u.uPowerMix);
-
-    // Binaural Pro deep obsidian base + radial vignette
-    float3 baseBg = float3(0.025, 0.015, 0.035);
-    float dist = length(uv - float2(0.5, 0.45));
-    float vignette = smoothstep(0.95, 0.2, dist);
-    float3 finalRGB = mix(baseBg * 0.65, baseBg + col, vignette);
-
-    // Subtle filmic tone mapping
-    finalRGB = finalRGB / (1.0 + finalRGB * 0.28);
-    return float4(clamp(finalRGB, 0.0, 1.0), 0.94);
+    float3 baseBg = float3(0.03, 0.02, 0.045);
+    float3 finalRGB = baseBg + col;
+    finalRGB = finalRGB / (1.0 + finalRGB * 0.24);
+    return float4(clamp(finalRGB, 0.0, 1.0), 1.0);
 }
