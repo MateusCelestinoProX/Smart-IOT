@@ -1,0 +1,244 @@
+import AppKit
+import SwiftUI
+
+struct VisualEffectBlur: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .hudWindow
+    var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        view.wantsLayer = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = .active
+    }
+}
+
+struct BinauralGlassPanel<Content: View>: View {
+    var cornerRadius: CGFloat = 22
+    var padding: CGFloat = 18
+    var accentGlow: Color = .clear
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .padding(padding)
+            .background {
+                ZStack {
+                    VisualEffectBlur(material: .hudWindow, blendingMode: .withinWindow)
+                    Color(red: 20 / 255, green: 6 / 255, blue: 10 / 255).opacity(0.24)
+                    if accentGlow != .clear {
+                        LinearGradient(
+                            colors: [accentGlow.opacity(0.14), .clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.22),
+                                Color.white.opacity(0.08),
+                                Color.white.opacity(0.03)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            }
+            .shadow(color: .black.opacity(0.28), radius: 18, x: 0, y: 8)
+    }
+}
+
+struct BinauralPillBadge: View {
+    let text: String
+    var dotColor: Color = .green
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+                .shadow(color: dotColor.opacity(0.8), radius: 4)
+            Text(text)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.10))
+        .overlay(
+            Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .clipShape(Capsule())
+    }
+}
+
+struct BinauralSlider: View {
+    let title: String
+    let valueText: String
+    @Binding var value: Double
+    var range: ClosedRange<Double> = 0...100
+    var gradient: LinearGradient
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.75))
+                Spacer()
+                Text(valueText)
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.95))
+            }
+
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let norm = CGFloat((value - range.lowerBound) / max(range.upperBound - range.lowerBound, 0.001))
+                let knobX = min(max(norm * width, 11), width - 11)
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(gradient)
+                        .frame(height: 12)
+                        .overlay(
+                            Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
+                        )
+
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 20, height: 20)
+                        .shadow(color: .black.opacity(0.35), radius: 4, x: 0, y: 2)
+                        .overlay(Circle().stroke(Color.white.opacity(0.6), lineWidth: 1))
+                        .position(x: knobX, y: 10)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            let pct = min(max(drag.location.x / width, 0), 1)
+                            value = range.lowerBound + Double(pct) * (range.upperBound - range.lowerBound)
+                            onEditingChanged(true)
+                        }
+                        .onEnded { _ in
+                            onEditingChanged(false)
+                        }
+                )
+            }
+            .frame(height: 22)
+        }
+    }
+}
+
+struct HSVColorWheel: View {
+    @Binding var hue: Double       // 0...360
+    @Binding var saturation: Double // 0...1
+    var onCommit: () -> Void
+
+    private var colorLabel: String {
+        if saturation < 0.12 { return "Branco" }
+        switch hue {
+        case 0..<20, 340...360: return "Vermelho"
+        case 20..<48: return "Laranja"
+        case 48..<75: return "Amarelo"
+        case 75..<155: return "Verde"
+        case 155..<195: return "Ciano"
+        case 195..<255: return "Azul"
+        case 255..<295: return "Roxo"
+        default: return "Magenta"
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = min(geo.size.width, geo.size.height)
+            let radius = size / 2
+            let angle = hue * .pi / 180.0
+            let dist = saturation * (radius - 12)
+            let knobX = radius + cos(angle) * dist
+            let knobY = radius + sin(angle) * dist
+
+            ZStack {
+                Circle()
+                    .fill(
+                        AngularGradient(
+                            gradient: Gradient(colors: [
+                                Color(hue: 0.0, saturation: 1, brightness: 1),
+                                Color(hue: 1 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 2 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 3 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 4 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 5 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 1.0, saturation: 1, brightness: 1)
+                            ]),
+                            center: .center
+                        )
+                    )
+                    .overlay(
+                        RadialGradient(
+                            colors: [.white, .white.opacity(0)],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: radius
+                        )
+                    )
+                    .overlay(
+                        Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1.5)
+                    )
+                    .shadow(color: Color(hue: hue / 360.0, saturation: saturation, brightness: 1).opacity(0.45), radius: 20)
+
+                Circle()
+                    .fill(Color(red: 14 / 255, green: 10 / 255, blue: 18 / 255).opacity(0.76))
+                    .frame(width: size * 0.44, height: size * 0.44)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                    .overlay {
+                        VStack(spacing: 2) {
+                            Text(colorLabel)
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("Hue: \(Int(round(hue)))°")
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.68))
+                        }
+                    }
+
+                Circle()
+                    .fill(Color(hue: hue / 360.0, saturation: saturation, brightness: 1))
+                    .frame(width: 24, height: 24)
+                    .overlay(Circle().stroke(.white, lineWidth: 2.5))
+                    .shadow(color: .black.opacity(0.45), radius: 5)
+                    .position(x: knobX, y: knobY)
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        let dx = drag.location.x - radius
+                        let dy = drag.location.y - radius
+                        let rawAngle = atan2(dy, dx) * 180.0 / .pi
+                        hue = rawAngle < 0 ? rawAngle + 360.0 : rawAngle
+                        saturation = min(max(hypot(dx, dy) / max(radius - 12, 1), 0), 1)
+                    }
+                    .onEnded { _ in
+                        onCommit()
+                    }
+            )
+        }
+    }
+}

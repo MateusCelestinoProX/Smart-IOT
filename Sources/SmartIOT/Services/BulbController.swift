@@ -1,0 +1,357 @@
+import Foundation
+import SwiftUI
+
+enum BulbMode: String, CaseIterable, Identifiable {
+    case white = "Branco"
+    case colour = "Cor"
+    case scenes = "Cenas"
+
+    var id: String { rawValue }
+}
+
+struct AuroraPreset: Identifiable {
+    let id = UUID()
+    let name: String
+    let subtitle: String
+    let mode: BulbMode
+    let hue: Double
+    let saturation: Double
+    let brightness: Double
+    let kelvinPct: Double
+    let primary: SIMD3<Float>
+    let secondary: SIMD3<Float>
+}
+
+struct BulbConfig: Codable {
+    var device_id: String
+    var mac: String
+    var ip: String
+    var local_key: String
+    var version: Double
+    var name: String
+}
+
+@MainActor
+@Observable
+final class BulbController {
+    var deviceName = "T80 Smart bulb"
+    var deviceID = "eb319ab41dba9fc4a39b00"
+    var macAddress = "bc:35:1e:a2:83:8e"
+    var localIP = ""
+    var localKey = ""
+    var protocolVersion = "3.4"
+
+    var isPoweredOn = true
+    var mode: BulbMode = .colour
+    var brightness: Double = 85        // 1...100
+    var kelvinPct: Double = 50         // 0 (2700K) ... 100 (6500K)
+    var hue: Double = 265              // 0...360
+    var saturation: Double = 0.85      // 0...1
+
+    var isScanning = false
+    var isConnectedLAN = false
+    var statusMessage = "Pronto (Preview Local)"
+    var showLANSettings = false
+
+    private var debounceTask: Task<Void, Never>?
+
+    let presets: [AuroraPreset] = [
+        AuroraPreset(
+            name: "Aurora",
+            subtitle: "Binaural Cyan & Violet",
+            mode: .colour,
+            hue: 265, saturation: 0.85, brightness: 88, kelvinPct: 50,
+            primary: SIMD3(0.48, 0.25, 0.98),
+            secondary: SIMD3(0.10, 0.88, 0.82)
+        ),
+        AuroraPreset(
+            name: "Foco 6500K",
+            subtitle: "Branco Frio Produtivo",
+            mode: .white,
+            hue: 200, saturation: 0.18, brightness: 100, kelvinPct: 100,
+            primary: SIMD3(0.65, 0.85, 1.00),
+            secondary: SIMD3(0.32, 0.62, 0.96)
+        ),
+        AuroraPreset(
+            name: "Relax 2700K",
+            subtitle: "Âmbar Quente Noturno",
+            mode: .white,
+            hue: 32, saturation: 0.72, brightness: 45, kelvinPct: 0,
+            primary: SIMD3(1.00, 0.56, 0.18),
+            secondary: SIMD3(0.85, 0.26, 0.14)
+        ),
+        AuroraPreset(
+            name: "Cyber Magenta",
+            subtitle: "Neon Deep Rose",
+            mode: .colour,
+            hue: 322, saturation: 0.92, brightness: 82, kelvinPct: 50,
+            primary: SIMD3(0.98, 0.18, 0.62),
+            secondary: SIMD3(0.38, 0.20, 0.95)
+        ),
+        AuroraPreset(
+            name: "Esmeralda",
+            subtitle: "Bio-Luminescente",
+            mode: .colour,
+            hue: 156, saturation: 0.88, brightness: 76, kelvinPct: 50,
+            primary: SIMD3(0.10, 0.92, 0.56),
+            secondary: SIMD3(0.08, 0.58, 0.82)
+        ),
+        AuroraPreset(
+            name: "Sunset",
+            subtitle: "Pôr do Sol Dourado",
+            mode: .colour,
+            hue: 18, saturation: 0.90, brightness: 72, kelvinPct: 15,
+            primary: SIMD3(1.00, 0.36, 0.15),
+            secondary: SIMD3(0.92, 0.15, 0.45)
+        ),
+    ]
+
+    init() {
+        Task {
+            await loadConfigAndSync()
+        }
+    }
+
+    var shaderPrimaryColor: SIMD3<Float> {
+        if mode == .white {
+            let t = Float(kelvinPct / 100.0)
+            let warm = SIMD3<Float>(1.0, 0.58, 0.22)
+            let cool = SIMD3<Float>(0.68, 0.88, 1.0)
+            return warm + (cool - warm) * t
+        }
+        return hsvToSIMD(h: hue, s: saturation, v: 1.0)
+    }
+
+    var shaderSecondaryColor: SIMD3<Float> {
+        if mode == .white {
+            let t = Float(kelvinPct / 100.0)
+            let warm = SIMD3<Float>(0.85, 0.28, 0.16)
+            let cool = SIMD3<Float>(0.25, 0.58, 0.98)
+            return warm + (cool - warm) * t
+        }
+        let shiftedHue = (hue + 58).truncatingRemainder(dividingBy: 360)
+        return hsvToSIMD(h: shiftedHue, s: max(0.55, saturation), v: 0.92)
+    }
+
+    var swiftAccentColor: Color {
+        let c = shaderPrimaryColor
+        return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
+    }
+
+    func togglePower() {
+        isPoweredOn.toggle()
+        let state = isPoweredOn ? "on" : "off"
+        statusMessage = isPoweredOn ? "Ligada" : "Desligada"
+        runBridgeAsync(["power", state])
+    }
+
+    func applyPreset(_ preset: AuroraPreset) {
+        mode = preset.mode
+        hue = preset.hue
+        saturation = preset.saturation
+        brightness = preset.brightness
+        kelvinPct = preset.kelvinPct
+        isPoweredOn = true
+        statusMessage = "Cena: \(preset.name)"
+        commitCurrentState()
+    }
+
+    func scheduleDebouncedCommit() {
+        debounceTask?.cancel()
+        debounceTask = Task {
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            commitCurrentState()
+        }
+    }
+
+    func commitCurrentState() {
+        guard isConnectedLAN || (!localIP.isEmpty && !localKey.isEmpty) else {
+            return
+        }
+        switch mode {
+        case .white:
+            runBridgeAsync(["white", "\(Int(brightness))", "\(Int(kelvinPct))"])
+        case .colour, .scenes:
+            runBridgeAsync([
+                "hsv",
+                "\(Int(round(hue)))",
+                "\(Int(round(saturation * 100)))",
+                "\(Int(round(brightness)))"
+            ])
+        }
+    }
+
+    func scanLAN() {
+        isScanning = true
+        statusMessage = "Escaneando rede ROCHA..."
+        Task {
+            let result = await runBridge(args: ["scan"])
+            isScanning = false
+            if let data = result,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let cfg = json["config"] as? [String: Any] {
+                    localIP = (cfg["ip"] as? String) ?? localIP
+                    if let ver = cfg["version"] { protocolVersion = "\(ver)" }
+                }
+                let found = (json["found"] as? Bool) ?? false
+                if found {
+                    statusMessage = "IP encontrado: \(localIP)"
+                    if !localKey.isEmpty {
+                        await refreshStatus()
+                    }
+                } else {
+                    statusMessage = "Lâmpada não respondeu ao scan UDP"
+                }
+            } else {
+                statusMessage = "Falha ao executar scan"
+            }
+        }
+    }
+
+    func saveLANConfig() {
+        let payload: [String: Any] = [
+            "device_id": deviceID.trimmingCharacters(in: .whitespacesAndNewlines),
+            "ip": localIP.trimmingCharacters(in: .whitespacesAndNewlines),
+            "local_key": localKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            "version": Double(protocolVersion) ?? 3.4,
+        ]
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: jsonData, encoding: .utf8)
+        else { return }
+
+        Task {
+            _ = await runBridge(args: ["config_set", jsonStr])
+            await refreshStatus()
+        }
+    }
+
+    func loadConfigAndSync() async {
+        if let data = await runBridge(args: ["config_get"]),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let cfg = json["config"] as? [String: Any] {
+            deviceID = (cfg["device_id"] as? String) ?? deviceID
+            macAddress = (cfg["mac"] as? String) ?? macAddress
+            localIP = (cfg["ip"] as? String) ?? ""
+            localKey = (cfg["local_key"] as? String) ?? ""
+            if let ver = cfg["version"] { protocolVersion = "\(ver)" }
+        }
+        if !localIP.isEmpty && !localKey.isEmpty {
+            await refreshStatus()
+        } else {
+            statusMessage = "Preview Visual · Configure IP/Key em LAN"
+        }
+    }
+
+    func refreshStatus() async {
+        guard !localIP.isEmpty, !localKey.isEmpty else {
+            isConnectedLAN = false
+            return
+        }
+        if let data = await runBridge(args: ["status"]),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           (json["ok"] as? Bool) == true {
+            isConnectedLAN = true
+            isPoweredOn = (json["power"] as? Bool) ?? isPoweredOn
+            if let m = json["mode"] as? String {
+                mode = (m == "white") ? .white : .colour
+            }
+            if let b = json["brightness"] as? Int {
+                brightness = max(1, min(100, Double(b) / 10.0))
+            }
+            if let t = json["colour_temp"] as? Int {
+                kelvinPct = max(0, min(100, Double(t) / 10.0))
+            }
+            if let hex = json["colour_data"] as? String, hex.count == 12,
+               let hVal = Int(hex.prefix(4), radix: 16),
+               let sVal = Int(hex.dropFirst(4).prefix(4), radix: 16),
+               let vVal = Int(hex.suffix(4), radix: 16) {
+                hue = Double(hVal % 360)
+                saturation = max(0, min(1, Double(sVal) / 1000.0))
+                if mode == .colour {
+                    brightness = max(1, min(100, Double(vVal) / 10.0))
+                }
+            }
+            statusMessage = "LAN Local · \(localIP)"
+        } else {
+            isConnectedLAN = false
+            statusMessage = "Offline / Verifique IP e Local Key"
+        }
+    }
+
+    private func runBridgeAsync(_ args: [String]) {
+        Task {
+            let data = await runBridge(args: args)
+            if let data,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if (json["ok"] as? Bool) == true {
+                    isConnectedLAN = true
+                } else if let err = json["error"] as? String {
+                    statusMessage = err
+                }
+            }
+        }
+    }
+
+    private func runBridge(args: [String]) async -> Data? {
+        let paths = resolveBackendPaths()
+        guard FileManager.default.fileExists(atPath: paths.python),
+              FileManager.default.fileExists(atPath: paths.script)
+        else { return nil }
+
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: paths.python)
+                proc.arguments = [paths.script] + args
+                let pipe = Pipe()
+                proc.standardOutput = pipe
+                proc.standardError = pipe
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    continuation.resume(returning: data)
+                } catch {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private func resolveBackendPaths() -> (python: String, script: String) {
+        let devRoot = "/Users/mcp/.gemini/antigravity/scratch/smart-iot/Backend"
+        if let resURL = Bundle.main.resourceURL {
+            let bundledPy = resURL.appendingPathComponent("Backend/.venv/bin/python3").path
+            let bundledScript = resURL.appendingPathComponent("Backend/bulb_bridge.py").path
+            if FileManager.default.fileExists(atPath: bundledPy) {
+                return (bundledPy, bundledScript)
+            }
+        }
+        return ("\(devRoot)/.venv/bin/python3", "\(devRoot)/bulb_bridge.py")
+    }
+
+    private func hsvToSIMD(h: Double, s: Double, v: Double) -> SIMD3<Float> {
+        let rgb = hsvToRGB255(h: h, s: s, v: v)
+        return SIMD3(Float(rgb.r) / 255.0, Float(rgb.g) / 255.0, Float(rgb.b) / 255.0)
+    }
+
+    private func hsvToRGB255(h: Double, s: Double, v: Double) -> (r: Int, g: Int, b: Int) {
+        let c = v * s
+        let x = c * (1 - abs((h / 60.0).truncatingRemainder(dividingBy: 2) - 1))
+        let m = v - c
+        let (r1, g1, b1): (Double, Double, Double) = switch h {
+        case 0..<60: (c, x, 0)
+        case 60..<120: (x, c, 0)
+        case 120..<180: (0, c, x)
+        case 180..<240: (0, x, c)
+        case 240..<300: (x, 0, c)
+        default: (c, 0, x)
+        }
+        return (
+            Int(round((r1 + m) * 255)),
+            Int(round((g1 + m) * 255)),
+            Int(round((b1 + m) * 255))
+        )
+    }
+}
