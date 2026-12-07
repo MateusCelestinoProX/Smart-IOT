@@ -29,7 +29,7 @@ struct SoftAuroraView: NSViewRepresentable {
     var secondaryColor: SIMD3<Float>
     var brightness: Float
     var isPoweredOn: Bool
-    var shaderMode: Int32 = 0
+    var shader: BinauralShader
     var speed: Float = 0.65
 
     func makeCoordinator() -> Coordinator {
@@ -44,8 +44,8 @@ struct SoftAuroraView: NSViewRepresentable {
         mtkView.isPaused = false
         mtkView.enableSetNeedsDisplay = false
         mtkView.preferredFramesPerSecond = 60
-        mtkView.layer?.isOpaque = false
-        mtkView.clearColor = MTLClearColor(red: 0.02, green: 0.01, blue: 0.03, alpha: 0.94)
+        mtkView.layer?.isOpaque = true
+        mtkView.clearColor = MTLClearColor(red: 0.025, green: 0.018, blue: 0.04, alpha: 1.0)
         mtkView.delegate = context.coordinator
         mtkView.onMouseMove = { point in
             context.coordinator.targetMouse = point
@@ -56,6 +56,7 @@ struct SoftAuroraView: NSViewRepresentable {
 
     func updateNSView(_ nsView: MTKView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.ensurePipeline(for: shader)
     }
 
     final class InteractiveMTKView: MTKView {
@@ -87,8 +88,12 @@ struct SoftAuroraView: NSViewRepresentable {
 
     final class Coordinator: NSObject, MTKViewDelegate {
         var parent: SoftAuroraView
+        private var device: MTLDevice?
         private var commandQueue: MTLCommandQueue?
-        private var pipelineState: MTLRenderPipelineState?
+        private var commonSource = ""
+        private var moduleLibraries: [String: MTLLibrary] = [:]
+        private var pipelineCache: [String: MTLRenderPipelineState] = [:]
+        private var activePipeline: MTLRenderPipelineState?
         private let startTime = CACurrentMediaTime()
 
         private var currentColor1 = SIMD3<Float>(0.45, 0.25, 0.95)
@@ -108,30 +113,56 @@ struct SoftAuroraView: NSViewRepresentable {
 
         func setupMetal(device: MTLDevice?) {
             guard let device else { return }
-            commandQueue = device.makeCommandQueue()
+            self.device = device
+            self.commandQueue = device.makeCommandQueue()
 
-            guard let url = Bundle.module.url(forResource: "SoftAurora", withExtension: "metal"),
-                  let source = try? String(contentsOf: url, encoding: .utf8)
-            else {
+            if let commonURL = Bundle.module.url(forResource: "Common", withExtension: "metal"),
+               let src = try? String(contentsOf: commonURL, encoding: .utf8) {
+                commonSource = src
+            }
+            ensurePipeline(for: parent.shader)
+        }
+
+        func ensurePipeline(for shader: BinauralShader) {
+            if let cached = pipelineCache[shader.id] {
+                activePipeline = cached
                 return
             }
+            guard let device, !commonSource.isEmpty else { return }
 
+            let library: MTLLibrary
+            if let existingLib = moduleLibraries[shader.module] {
+                library = existingLib
+            } else {
+                guard let modURL = Bundle.module.url(forResource: shader.module, withExtension: "metal"),
+                      let modSrc = try? String(contentsOf: modURL, encoding: .utf8)
+                else { return }
+                do {
+                    library = try device.makeLibrary(source: commonSource + "\n" + modSrc, options: nil)
+                    moduleLibraries[shader.module] = library
+                } catch {
+                    NSLog("Metal module compile error (\(shader.module)): \(error)")
+                    return
+                }
+            }
+
+            let desc = MTLRenderPipelineDescriptor()
+            desc.vertexFunction = library.makeFunction(name: "binauralVertex")
+            desc.fragmentFunction = library.makeFunction(name: shader.functionName)
+            desc.colorAttachments[0].pixelFormat = .bgra8Unorm
             do {
-                let library = try device.makeLibrary(source: source, options: nil)
-                let desc = MTLRenderPipelineDescriptor()
-                desc.vertexFunction = library.makeFunction(name: "softAuroraVertex")
-                desc.fragmentFunction = library.makeFunction(name: "softAuroraFragment")
-                desc.colorAttachments[0].pixelFormat = .bgra8Unorm
-                pipelineState = try device.makeRenderPipelineState(descriptor: desc)
+                let pso = try device.makeRenderPipelineState(descriptor: desc)
+                pipelineCache[shader.id] = pso
+                activePipeline = pso
             } catch {
-                NSLog("SoftAurora Metal compile error: \(error)")
+                NSLog("Metal PSO error (\(shader.functionName)): \(error)")
             }
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         func draw(in view: MTKView) {
-            guard let pipelineState,
+            guard let activePipeline,
                   let commandQueue,
                   let drawable = view.currentDrawable,
                   let passDescriptor = view.currentRenderPassDescriptor,
@@ -167,10 +198,10 @@ struct SoftAuroraView: NSViewRepresentable {
                 uMouseInfluence: 0.16,
                 uEnableMouse: 1.0,
                 uPowerMix: currentPowerMix,
-                uShaderMode: parent.shaderMode
+                uShaderMode: 0
             )
 
-            encoder.setRenderPipelineState(pipelineState)
+            encoder.setRenderPipelineState(activePipeline)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SoftAuroraUniforms>.stride, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             encoder.endEncoding()

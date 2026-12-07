@@ -9,22 +9,70 @@ enum BulbMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum BinauralShader: Int32, CaseIterable, Identifiable {
-    case softAurora = 0
-    case plasmaWave = 1
-    case darkVeil = 2
-    case sideRays = 3
+enum ShaderCategory: String, CaseIterable, Identifiable {
+    case all = "Todos"
+    case aurora = "Aurora & Orgânico"
+    case light = "Luz & Prisma"
+    case geometric = "Geométrico"
+    case tech = "Tech & Partículas"
 
-    var id: Int32 { rawValue }
+    var id: String { rawValue }
+}
 
-    var title: String {
-        switch self {
-        case .softAurora: "Soft Aurora"
-        case .plasmaWave: "Plasma Wave"
-        case .darkVeil: "Dark Veil"
-        case .sideRays: "Side Rays"
-        }
-    }
+struct BinauralShader: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let category: ShaderCategory
+    let module: String
+
+    var functionName: String { "shader_\(id)" }
+
+    static let all: [BinauralShader] = [
+        // Aurora & Orgânico (10)
+        BinauralShader(id: "softaurora", title: "Soft Aurora", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "aurora", title: "Aurora", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "plasmawave", title: "Plasma Wave", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "plasma", title: "Plasma", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "darkveil", title: "Dark Veil", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "liquidether", title: "Liquid Ether", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "ferrofluid", title: "Ferrofluid", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "silk", title: "Silk", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "moltenmetal", title: "Molten Metal", category: .aurora, module: "AuroraAndOrganic"),
+        BinauralShader(id: "orb", title: "Orb", category: .aurora, module: "AuroraAndOrganic"),
+
+        // Luz & Prisma (10)
+        BinauralShader(id: "siderays", title: "Side Rays", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "prism", title: "Prism", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "prismaticburst", title: "Prismatic Burst", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "beams", title: "Beams", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "lightning", title: "Lightning", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "evileye", title: "Evil Eye", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "magicrings", title: "Magic Rings", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "lighttunnel", title: "Light Tunnel", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "liquidchrome", title: "Liquid Chrome", category: .light, module: "LightAndPrism"),
+        BinauralShader(id: "balatro", title: "Balatro", category: .light, module: "LightAndPrism"),
+
+        // Geométrico & Ondas (9)
+        BinauralShader(id: "strands", title: "Strands", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "webthreads", title: "Web Threads", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "topography", title: "Topography", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "floatinglines", title: "Floating Lines", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "linewaves", title: "Line Waves", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "ripplegrid", title: "Ripple Grid", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "radar", title: "Radar", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "gridscan", title: "Grid Scan", category: .geometric, module: "GeometricAndWaves"),
+        BinauralShader(id: "acidsquares", title: "Acid Squares", category: .geometric, module: "GeometricAndWaves"),
+
+        // Tech & Partículas (8)
+        BinauralShader(id: "particles", title: "Particles", category: .tech, module: "TechAndParticles"),
+        BinauralShader(id: "ghostfibers", title: "Ghost Fibers", category: .tech, module: "TechAndParticles"),
+        BinauralShader(id: "dither", title: "Dither", category: .tech, module: "TechAndParticles"),
+        BinauralShader(id: "faultyterminal", title: "Faulty Terminal", category: .tech, module: "TechAndParticles"),
+        BinauralShader(id: "morphslider", title: "Morph Slider", category: .tech, module: "TechAndParticles"),
+        BinauralShader(id: "antigravity", title: "Antigravity", category: .tech, module: "TechAndParticles"),
+        BinauralShader(id: "letterglitch", title: "Letter Glitch", category: .tech, module: "TechAndParticles"),
+        BinauralShader(id: "pixelblast", title: "Pixel Blast", category: .tech, module: "TechAndParticles"),
+    ]
 }
 
 struct AuroraPreset: Identifiable {
@@ -61,7 +109,8 @@ final class BulbController {
 
     var isPoweredOn = true
     var mode: BulbMode = .colour
-    var selectedShader: BinauralShader = .softAurora
+    var selectedShader: BinauralShader = BinauralShader.all[0]
+    var showShaderGallery = false
     var brightness: Double = 85        // 1...100
     var kelvinPct: Double = 50         // 0 (2700K) ... 100 (6500K)
     var hue: Double = 265              // 0...360

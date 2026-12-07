@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var controller: BulbController
+    @State private var shaderSearch = ""
+    @State private var selectedCategory: ShaderCategory = .all
 
     var body: some View {
         ZStack {
@@ -10,7 +12,7 @@ struct ContentView: View {
                 secondaryColor: controller.shaderSecondaryColor,
                 brightness: Float(controller.brightness / 100.0),
                 isPoweredOn: controller.isPoweredOn,
-                shaderMode: controller.selectedShader.rawValue
+                shader: controller.selectedShader
             )
             .ignoresSafeArea()
 
@@ -25,6 +27,9 @@ struct ContentView: View {
         .frame(minWidth: 430, maxWidth: 480, minHeight: 655, maxHeight: 710)
         .sheet(isPresented: $controller.showLANSettings) {
             lanSettingsSheet
+        }
+        .sheet(isPresented: $controller.showShaderGallery) {
+            shaderGallerySheet
         }
     }
 
@@ -239,21 +244,10 @@ struct ContentView: View {
 
     private var footerBar: some View {
         HStack(spacing: 8) {
-            Menu {
-                ForEach(BinauralShader.allCases) { shader in
-                    Button {
-                        controller.selectedShader = shader
-                    } label: {
-                        HStack {
-                            Text(shader.title)
-                            if controller.selectedShader == shader {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
+            Button {
+                controller.showShaderGallery = true
             } label: {
-                Label(controller.selectedShader.title, systemImage: "sparkles")
+                Label("\(controller.selectedShader.title) · 37", systemImage: "sparkles")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.92))
                     .padding(.horizontal, 12)
@@ -262,8 +256,7 @@ struct ContentView: View {
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
                     .clipShape(Capsule())
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
+            .buttonStyle(.plain)
 
             Spacer()
 
@@ -281,6 +274,102 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var filteredShaders: [BinauralShader] {
+        BinauralShader.all.filter { item in
+            let catOK = selectedCategory == .all || item.category == selectedCategory
+            let textOK = shaderSearch.isEmpty || item.title.localizedCaseInsensitiveContains(shaderSearch)
+            return catOK && textOK
+        }
+    }
+
+    private var shaderGallerySheet: some View {
+        ZStack {
+            SoftAuroraView(
+                primaryColor: controller.shaderPrimaryColor,
+                secondaryColor: controller.shaderSecondaryColor,
+                brightness: Float(controller.brightness / 100.0),
+                isPoweredOn: true,
+                shader: controller.selectedShader
+            )
+            .ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Binaural Pro Shaders (37)")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text("Ativo: \(controller.selectedShader.title)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    Spacer()
+                    Button("Fechar") {
+                        controller.showShaderGallery = false
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                TextField("Buscar shader...", text: $shaderSearch)
+                    .textFieldStyle(.roundedBorder)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ShaderCategory.allCases) { cat in
+                            let active = selectedCategory == cat
+                            Button {
+                                selectedCategory = cat
+                            } label: {
+                                Text(cat.rawValue)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(active ? .white : .white.opacity(0.7))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .background(active ? controller.swiftAccentColor.opacity(0.45) : Color.white.opacity(0.10))
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0.35 : 0.14), lineWidth: 1))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        ForEach(filteredShaders) { shader in
+                            let isSelected = controller.selectedShader.id == shader.id
+                            Button {
+                                controller.selectedShader = shader
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(shader.title)
+                                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text(shader.category.rawValue)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.65))
+                                        .lineLimit(1)
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(isSelected ? controller.swiftAccentColor.opacity(0.35) : Color.black.opacity(0.32))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(isSelected ? 0.55 : 0.14), lineWidth: isSelected ? 1.5 : 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .frame(width: 520, height: 540)
     }
 
     private var lanSettingsSheet: some View {
