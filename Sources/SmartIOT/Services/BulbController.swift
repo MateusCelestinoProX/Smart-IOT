@@ -130,6 +130,8 @@ final class BulbController {
     var isConnectedLAN = false
     var statusMessage = "Pronto (Preview Local)"
     var showLANSettings = false
+    var showSaveProfile = false
+    var showProfileManager = false
     var savedProfiles: [BulbProfile] = []
 
     private var debounceTask: Task<Void, Never>?
@@ -240,23 +242,17 @@ final class BulbController {
         commitCurrentState()
     }
 
-    func saveCurrentAsProfile() {
-        let name: String
+    func suggestedProfileName() -> String {
         if mode == .white {
             let k = Int(2700 + (kelvinPct / 100.0) * 3800)
-            name = "Branco \(k)K · \(Int(round(brightness)))%"
-        } else {
-            name = "\(colorLabel(for: hue, saturation: saturation)) \(Int(round(hue)))° · \(Int(round(brightness)))%"
+            return "Branco \(k)K · \(Int(round(brightness)))%"
         }
+        return "\(colorLabel(for: hue, saturation: saturation)) \(Int(round(hue)))° · \(Int(round(brightness)))%"
+    }
 
-        let isDuplicate = savedProfiles.contains { p in
-            p.modeRaw == mode.rawValue &&
-            abs(p.hue - hue) < 4 &&
-            abs(p.saturation - saturation) < 0.04 &&
-            abs(p.brightness - brightness) < 4 &&
-            abs(p.kelvinPct - kelvinPct) < 4
-        }
-        guard !isDuplicate else { return }
+    func saveCurrentAsProfile(customName: String? = nil) {
+        let trimmed = (customName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.isEmpty ? suggestedProfileName() : trimmed
 
         let profile = BulbProfile(
             id: UUID(),
@@ -268,9 +264,30 @@ final class BulbController {
             kelvinPct: kelvinPct
         )
         savedProfiles.insert(profile, at: 0)
-        if savedProfiles.count > 10 {
-            savedProfiles = Array(savedProfiles.prefix(10))
-        }
+        persistProfiles()
+    }
+
+    func renameProfile(id: UUID, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = savedProfiles.firstIndex(where: { $0.id == id })
+        else { return }
+        savedProfiles[idx].name = trimmed
+        persistProfiles()
+    }
+
+    func updateProfileWithCurrentState(id: UUID) {
+        guard let idx = savedProfiles.firstIndex(where: { $0.id == id }) else { return }
+        savedProfiles[idx].modeRaw = mode.rawValue
+        savedProfiles[idx].hue = hue
+        savedProfiles[idx].saturation = saturation
+        savedProfiles[idx].brightness = brightness
+        savedProfiles[idx].kelvinPct = kelvinPct
+        persistProfiles()
+    }
+
+    func deleteProfile(id: UUID) {
+        savedProfiles.removeAll { $0.id == id }
         persistProfiles()
     }
 

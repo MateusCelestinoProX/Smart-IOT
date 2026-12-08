@@ -4,6 +4,9 @@ struct ContentView: View {
     @Bindable var controller: BulbController
     @State private var shaderSearch = ""
     @State private var selectedCategory: ShaderCategory = .all
+    @State private var newProfileName = ""
+    @State private var editingProfile: BulbProfile?
+    @State private var editingName = ""
 
     var body: some View {
         ZStack {
@@ -24,12 +27,18 @@ struct ContentView: View {
             }
             .padding(20)
         }
-        .frame(minWidth: 430, maxWidth: 480, minHeight: 655, maxHeight: 710)
+        .frame(minWidth: 440, maxWidth: 490, minHeight: 655, maxHeight: 710)
         .sheet(isPresented: $controller.showLANSettings) {
             lanSettingsSheet
         }
         .sheet(isPresented: $controller.showShaderGallery) {
             shaderGallerySheet
+        }
+        .sheet(isPresented: $controller.showSaveProfile) {
+            saveProfileSheet
+        }
+        .sheet(isPresented: $controller.showProfileManager) {
+            profileManagerSheet
         }
     }
 
@@ -113,7 +122,6 @@ struct ContentView: View {
                 case .colour:
                     HSVColorWheel(hue: $controller.hue, saturation: $controller.saturation) {
                         controller.commitCurrentState()
-                        controller.saveCurrentAsProfile()
                     }
                     .frame(width: 204, height: 204)
                     .padding(.top, 2)
@@ -249,9 +257,9 @@ struct ContentView: View {
                 controller.showShaderGallery = true
             } label: {
                 Label("\(controller.selectedShader.title) · 37", systemImage: "sparkles")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(Color.white.opacity(0.10))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
@@ -262,12 +270,41 @@ struct ContentView: View {
             Spacer()
 
             Button {
+                newProfileName = controller.suggestedProfileName()
+                controller.showSaveProfile = true
+            } label: {
+                Label("Salvar", systemImage: "plus.circle.fill")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(controller.swiftAccentColor.opacity(0.32))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 1))
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                controller.showProfileManager = true
+            } label: {
+                Label("Perfis (\(controller.savedProfiles.count))", systemImage: "slider.horizontal.3")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.10))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
                 controller.showLANSettings = true
             } label: {
-                Label("Configurar LAN", systemImage: "wifi")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                Label("LAN", systemImage: "wifi")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(Color.white.opacity(0.10))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
@@ -275,6 +312,234 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var saveProfileSheet: some View {
+        ZStack {
+            SoftAuroraView(
+                primaryColor: controller.shaderPrimaryColor,
+                secondaryColor: controller.shaderSecondaryColor,
+                brightness: Float(controller.brightness / 100.0),
+                isPoweredOn: true,
+                shader: controller.selectedShader
+            )
+            .ignoresSafeArea()
+
+            BinauralGlassPanel(cornerRadius: 24, padding: 20, accentGlow: controller.swiftAccentColor) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(controller.swiftAccentColor)
+                            .frame(width: 18, height: 18)
+                            .overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 1))
+                            .shadow(color: controller.swiftAccentColor.opacity(0.7), radius: 8)
+                        Text("Salvar Perfil")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                    }
+
+                    Text("Digite um nome para acessar este estado direto no widget:")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
+
+                    TextField("Nome do perfil", text: $newProfileName)
+                        .textFieldStyle(.roundedBorder)
+
+                    HStack {
+                        Button("Cancelar") {
+                            controller.showSaveProfile = false
+                        }
+                        .buttonStyle(.bordered)
+
+                        Spacer()
+
+                        Button("Salvar Perfil") {
+                            controller.saveCurrentAsProfile(customName: newProfileName)
+                            controller.showSaveProfile = false
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .frame(width: 390, height: 220)
+    }
+
+    private var profileManagerSheet: some View {
+        ZStack {
+            SoftAuroraView(
+                primaryColor: controller.shaderPrimaryColor,
+                secondaryColor: controller.shaderSecondaryColor,
+                brightness: Float(controller.brightness / 100.0),
+                isPoweredOn: true,
+                shader: controller.selectedShader
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                BinauralGlassPanel(cornerRadius: 20, padding: 14, accentGlow: controller.swiftAccentColor) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Profile Manager")
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("\(controller.savedProfiles.count) perfil(is) no widget")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.68))
+                        }
+                        Spacer()
+                        if !controller.savedProfiles.isEmpty {
+                            Button("Limpar tudo") {
+                                controller.clearProfiles()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        Button("Fechar") {
+                            editingProfile = nil
+                            controller.showProfileManager = false
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+
+                if controller.savedProfiles.isEmpty {
+                    BinauralGlassPanel(cornerRadius: 22, padding: 28, accentGlow: .clear) {
+                        VStack(spacing: 10) {
+                            Image(systemName: "tray")
+                                .font(.system(size: 28))
+                                .foregroundStyle(.white.opacity(0.45))
+                            Text("Nenhum perfil salvo ainda")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                            Text("Ajuste a cor ou branco e clique em Salvar.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.6))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    ScrollView {
+                        VStack(spacing: 10) {
+                            ForEach(controller.savedProfiles) { profile in
+                                profileRow(profile)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(18)
+        }
+        .frame(width: 470, height: 480)
+    }
+
+    @ViewBuilder
+    private func profileRow(_ profile: BulbProfile) -> some View {
+        let swatch = profile.modeRaw == BulbMode.white.rawValue
+            ? Color.white
+            : Color(hue: profile.hue / 360.0, saturation: profile.saturation, brightness: 1.0)
+
+        BinauralGlassPanel(cornerRadius: 18, padding: 12, accentGlow: swatch) {
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(swatch)
+                        .frame(width: 18, height: 18)
+                        .overlay(Circle().stroke(.white.opacity(0.55), lineWidth: 1))
+                        .shadow(color: swatch.opacity(0.6), radius: 6)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(profile.name)
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text(profileSubtitle(profile))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+
+                    Spacer()
+
+                    Button {
+                        controller.applyProfile(profile)
+                    } label: {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Aplicar perfil")
+
+                    Button {
+                        if editingProfile?.id == profile.id {
+                            editingProfile = nil
+                        } else {
+                            editingProfile = profile
+                            editingName = profile.name
+                        }
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Editar perfil")
+
+                    Button {
+                        if editingProfile?.id == profile.id {
+                            editingProfile = nil
+                        }
+                        controller.deleteProfile(id: profile.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.red.opacity(0.9))
+                            .frame(width: 28, height: 28)
+                            .background(Color.red.opacity(0.18))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Apagar perfil")
+                }
+
+                if editingProfile?.id == profile.id {
+                    HStack(spacing: 8) {
+                        TextField("Novo nome", text: $editingName)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+
+                        Button("Salvar Nome") {
+                            controller.renameProfile(id: profile.id, newName: editingName)
+                            editingProfile = nil
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button("Usar Cor Atual") {
+                            controller.updateProfileWithCurrentState(id: profile.id)
+                            editingProfile = nil
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    private func profileSubtitle(_ p: BulbProfile) -> String {
+        if p.modeRaw == BulbMode.white.rawValue {
+            let k = Int(2700 + (p.kelvinPct / 100.0) * 3800)
+            return "Branco · \(k)K · \(Int(round(p.brightness)))%"
+        }
+        return "Hue \(Int(round(p.hue)))° · Sat \(Int(round(p.saturation * 100)))% · \(Int(round(p.brightness)))%"
     }
 
     private var filteredShaders: [BinauralShader] {
