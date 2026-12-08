@@ -97,6 +97,16 @@ struct BulbConfig: Codable {
     var name: String
 }
 
+struct BulbProfile: Codable, Identifiable, Equatable {
+    var id: UUID
+    var name: String
+    var modeRaw: String
+    var hue: Double
+    var saturation: Double
+    var brightness: Double
+    var kelvinPct: Double
+}
+
 @MainActor
 @Observable
 final class BulbController {
@@ -120,8 +130,13 @@ final class BulbController {
     var isConnectedLAN = false
     var statusMessage = "Pronto (Preview Local)"
     var showLANSettings = false
+    var savedProfiles: [BulbProfile] = []
 
     private var debounceTask: Task<Void, Never>?
+    private var profilesURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport.appendingPathComponent("SmartIOT/profiles.json")
+    }
 
     let presets: [AuroraPreset] = [
         AuroraPreset(
@@ -175,6 +190,7 @@ final class BulbController {
     ]
 
     init() {
+        loadProfiles()
         Task {
             await loadConfigAndSync()
         }
@@ -222,6 +238,85 @@ final class BulbController {
         isPoweredOn = true
         statusMessage = "Cena: \(preset.name)"
         commitCurrentState()
+    }
+
+    func saveCurrentAsProfile() {
+        let name: String
+        if mode == .white {
+            let k = Int(2700 + (kelvinPct / 100.0) * 3800)
+            name = "Branco \(k)K · \(Int(round(brightness)))%"
+        } else {
+            name = "\(colorLabel(for: hue, saturation: saturation)) \(Int(round(hue)))° · \(Int(round(brightness)))%"
+        }
+
+        let isDuplicate = savedProfiles.contains { p in
+            p.modeRaw == mode.rawValue &&
+            abs(p.hue - hue) < 4 &&
+            abs(p.saturation - saturation) < 0.04 &&
+            abs(p.brightness - brightness) < 4 &&
+            abs(p.kelvinPct - kelvinPct) < 4
+        }
+        guard !isDuplicate else { return }
+
+        let profile = BulbProfile(
+            id: UUID(),
+            name: name,
+            modeRaw: mode.rawValue,
+            hue: hue,
+            saturation: saturation,
+            brightness: brightness,
+            kelvinPct: kelvinPct
+        )
+        savedProfiles.insert(profile, at: 0)
+        if savedProfiles.count > 10 {
+            savedProfiles = Array(savedProfiles.prefix(10))
+        }
+        persistProfiles()
+    }
+
+    func applyProfile(_ profile: BulbProfile) {
+        mode = BulbMode(rawValue: profile.modeRaw) ?? .colour
+        hue = profile.hue
+        saturation = profile.saturation
+        brightness = profile.brightness
+        kelvinPct = profile.kelvinPct
+        isPoweredOn = true
+        statusMessage = "Perfil: \(profile.name)"
+        commitCurrentState()
+    }
+
+    func clearProfiles() {
+        savedProfiles.removeAll()
+        persistProfiles()
+    }
+
+    private func loadProfiles() {
+        guard let data = try? Data(contentsOf: profilesURL),
+              let decoded = try? JSONDecoder().decode([BulbProfile].self, from: data)
+        else { return }
+        savedProfiles = decoded
+    }
+
+    private func persistProfiles() {
+        let dir = profilesURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(savedProfiles) {
+            try? data.write(to: profilesURL, options: .atomic)
+        }
+    }
+
+    private func colorLabel(for hue: Double, saturation: Double) -> String {
+        if saturation < 0.12 { return "Branco" }
+        switch hue {
+        case 0..<20, 340...360: return "Vermelho"
+        case 20..<48: return "Laranja"
+        case 48..<75: return "Amarelo"
+        case 75..<155: return "Verde"
+        case 155..<195: return "Ciano"
+        case 195..<255: return "Azul"
+        case 255..<295: return "Roxo"
+        default: return "Magenta"
+        }
     }
 
     func scheduleDebouncedCommit() {

@@ -17,9 +17,17 @@ struct SmartIOTApp: App {
                 controller.togglePower()
             }
             Divider()
-            ForEach(controller.presets.prefix(4)) { preset in
-                Button(preset.name) {
-                    controller.applyPreset(preset)
+            if controller.savedProfiles.isEmpty {
+                Text("Nenhum perfil salvo")
+            } else {
+                ForEach(controller.savedProfiles) { profile in
+                    Button(profile.name) {
+                        controller.applyProfile(profile)
+                    }
+                }
+                Divider()
+                Button("Limpar perfis") {
+                    controller.clearProfiles()
                 }
             }
             Divider()

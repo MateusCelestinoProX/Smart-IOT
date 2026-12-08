@@ -113,6 +113,7 @@ struct ContentView: View {
                 case .colour:
                     HSVColorWheel(hue: $controller.hue, saturation: $controller.saturation) {
                         controller.commitCurrentState()
+                        controller.saveCurrentAsProfile()
                     }
                     .frame(width: 204, height: 204)
                     .padding(.top, 2)
