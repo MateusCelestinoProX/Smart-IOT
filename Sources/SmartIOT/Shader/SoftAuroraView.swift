@@ -51,12 +51,19 @@ struct SoftAuroraView: NSViewRepresentable {
             context.coordinator.targetMouse = point
         }
         context.coordinator.setupMetal(device: mtkView.device)
+        context.coordinator.attachPowerObservers(to: mtkView)
         return mtkView
     }
 
     func updateNSView(_ nsView: MTKView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.ensurePipeline(for: shader)
+        context.coordinator.updatePowerState()
+    }
+
+    static func dismantleNSView(_ nsView: MTKView, coordinator: Coordinator) {
+        nsView.isPaused = true
+        coordinator.detachPowerObservers()
     }
 
     final class InteractiveMTKView: MTKView {
@@ -70,7 +77,7 @@ struct SoftAuroraView: NSViewRepresentable {
             }
             let area = NSTrackingArea(
                 rect: bounds,
-                options: [.mouseMoved, .activeAlways, .inVisibleRect],
+                options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
                 owner: self,
                 userInfo: nil
             )
@@ -86,7 +93,7 @@ struct SoftAuroraView: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, MTKViewDelegate {
+    final class Coordinator: NSObject, MTKViewDelegate, @unchecked Sendable {
         var parent: SoftAuroraView
         private var device: MTLDevice?
         private var commandQueue: MTLCommandQueue?
@@ -102,6 +109,8 @@ struct SoftAuroraView: NSViewRepresentable {
         private var currentPowerMix: Float = 1.0
         private var currentMouse = SIMD2<Float>(0.5, 0.5)
         var targetMouse = SIMD2<Float>(0.5, 0.5)
+        @MainActor private weak var mtkView: MTKView?
+        private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
 
         init(_ parent: SoftAuroraView) {
             self.parent = parent
@@ -109,6 +118,62 @@ struct SoftAuroraView: NSViewRepresentable {
             self.currentColor2 = parent.secondaryColor
             self.currentBrightness = parent.brightness
             self.currentPowerMix = parent.isPoweredOn ? 1.0 : 0.0
+        }
+
+        deinit {
+            let nc = NotificationCenter.default
+            for obs in observers {
+                nc.removeObserver(obs)
+            }
+        }
+
+        @MainActor
+        func attachPowerObservers(to view: MTKView) {
+            self.mtkView = view
+            detachPowerObservers()
+
+            let nc = NotificationCenter.default
+            let names: [Notification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+                NSApplication.didHideNotification,
+                NSApplication.didUnhideNotification,
+                NSApplication.didBecomeActiveNotification,
+                NSApplication.didResignActiveNotification
+            ]
+            observers = names.map { name in
+                nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.updatePowerState()
+                    }
+                }
+            }
+            Task { @MainActor [weak self] in
+                self?.updatePowerState()
+            }
+        }
+
+        @MainActor
+        func detachPowerObservers() {
+            let nc = NotificationCenter.default
+            for obs in observers {
+                nc.removeObserver(obs)
+            }
+            observers.removeAll()
+        }
+
+        @MainActor
+        func updatePowerState() {
+            guard let view = mtkView else { return }
+            let window = view.window
+            let isWindowVisible = (window?.occlusionState.contains(.visible) ?? false) && !(window?.isMiniaturized ?? false)
+            if NSApp.isHidden || !isWindowVisible {
+                view.isPaused = true
+            } else {
+                view.isPaused = false
+                view.preferredFramesPerSecond = NSApp.isActive ? 60 : 15
+            }
         }
 
         func setupMetal(device: MTLDevice?) {

@@ -1,13 +1,80 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class SmartIOTAppDelegate: NSObject, NSApplicationDelegate {
+    weak var controller: BulbController?
+    private var windowCloseObserver: NSObjectProtocol?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard Self.isRunningFromApplications() else {
+            NSApp.terminate(nil)
+            exit(0)
+        }
+        ProcessInfo.processInfo.automaticTerminationSupportEnabled = true
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let closedID = (note.object as? NSWindow).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard self != nil, let closedID,
+                      let closedWindow = NSApp.windows.first(where: { ObjectIdentifier($0) == closedID }),
+                      Self.isPrimaryAppWindow(closedWindow) else { return }
+                DispatchQueue.main.async {
+                    let hasRemainingPrimaryWindow = NSApp.windows.contains { win in
+                        ObjectIdentifier(win) != closedID && Self.isPrimaryAppWindow(win) && (win.isVisible || win.isMiniaturized)
+                    }
+                    if !hasRemainingPrimaryWindow {
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let windowCloseObserver {
+            NotificationCenter.default.removeObserver(windowCloseObserver)
+            self.windowCloseObserver = nil
+        }
+        controller?.terminateAllBackgroundWork()
+    }
+
+    private static func isRunningFromApplications() -> Bool {
+        let path = Bundle.main.bundleURL.standardizedFileURL.path
+        let userApps = NSHomeDirectory() + "/Applications/"
+        return path.hasPrefix("/Applications/") || path.hasPrefix(userApps)
+    }
+
+    private static func isPrimaryAppWindow(_ window: NSWindow) -> Bool {
+        let className = String(describing: type(of: window))
+        return window.level == .normal
+            && window.styleMask.contains(.closable)
+            && !className.contains("MenuBarExtra")
+            && !className.contains("StatusBar")
+    }
+}
+
 @main
 struct SmartIOTApp: App {
+    @NSApplicationDelegateAdaptor(SmartIOTAppDelegate.self) private var appDelegate
     @State private var controller = BulbController()
 
     var body: some Scene {
         WindowGroup("Smart IOT") {
             ContentView(controller: controller)
+                .onAppear {
+                    appDelegate.controller = controller
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)

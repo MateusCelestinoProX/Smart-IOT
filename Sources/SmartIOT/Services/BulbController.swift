@@ -135,6 +135,36 @@ final class BulbController {
     var savedProfiles: [BulbProfile] = []
 
     private var debounceTask: Task<Void, Never>?
+    private var bridgeWorkerTask: Task<Void, Never>?
+    private var pendingBridgeArgs: [String]?
+    private let processRegistry = ProcessRegistry()
+
+    private final class ProcessRegistry: @unchecked Sendable {
+        private let lock = NSLock()
+        private var processes: [ObjectIdentifier: Process] = [:]
+
+        func insert(_ proc: Process) {
+            lock.lock()
+            processes[ObjectIdentifier(proc)] = proc
+            lock.unlock()
+        }
+
+        func remove(_ proc: Process) {
+            lock.lock()
+            processes.removeValue(forKey: ObjectIdentifier(proc))
+            lock.unlock()
+        }
+
+        func terminateAll() {
+            lock.lock()
+            let all = Array(processes.values)
+            processes.removeAll()
+            lock.unlock()
+            for proc in all where proc.isRunning {
+                proc.terminate()
+            }
+        }
+    }
     private var profilesURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport.appendingPathComponent("SmartIOT/profiles.json")
@@ -339,7 +369,7 @@ final class BulbController {
     func scheduleDebouncedCommit() {
         debounceTask?.cancel()
         debounceTask = Task {
-            try? await Task.sleep(for: .milliseconds(90))
+            try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
             commitCurrentState()
         }
@@ -460,17 +490,33 @@ final class BulbController {
     }
 
     private func runBridgeAsync(_ args: [String]) {
-        Task {
-            let data = await runBridge(args: args)
-            if let data,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if (json["ok"] as? Bool) == true {
-                    isConnectedLAN = true
-                } else if let err = json["error"] as? String {
-                    statusMessage = err
+        pendingBridgeArgs = args
+        guard bridgeWorkerTask == nil else { return }
+
+        bridgeWorkerTask = Task { [weak self] in
+            defer { self?.bridgeWorkerTask = nil }
+            while let self, !Task.isCancelled, let nextArgs = self.pendingBridgeArgs {
+                self.pendingBridgeArgs = nil
+                let data = await self.runBridge(args: nextArgs)
+                if let data,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if (json["ok"] as? Bool) == true {
+                        self.isConnectedLAN = true
+                    } else if let err = json["error"] as? String {
+                        self.statusMessage = err
+                    }
                 }
             }
         }
+    }
+
+    func terminateAllBackgroundWork() {
+        debounceTask?.cancel()
+        debounceTask = nil
+        bridgeWorkerTask?.cancel()
+        bridgeWorkerTask = nil
+        pendingBridgeArgs = nil
+        processRegistry.terminateAll()
     }
 
     private func runBridge(args: [String]) async -> Data? {
@@ -479,6 +525,8 @@ final class BulbController {
               FileManager.default.fileExists(atPath: paths.script)
         else { return nil }
 
+        let registry = self.processRegistry
+        let timeoutSeconds: TimeInterval = (args.first == "scan") ? 15.0 : 8.0
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let proc = Process()
@@ -487,6 +535,17 @@ final class BulbController {
                 let pipe = Pipe()
                 proc.standardOutput = pipe
                 proc.standardError = pipe
+                registry.insert(proc)
+                let timeoutItem = DispatchWorkItem {
+                    if proc.isRunning {
+                        proc.terminate()
+                    }
+                }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutItem)
+                defer {
+                    timeoutItem.cancel()
+                    registry.remove(proc)
+                }
                 do {
                     try proc.run()
                     proc.waitUntilExit()
