@@ -150,6 +150,7 @@ struct BinauralSlider: View {
 struct HSVColorWheel: View {
     @Binding var hue: Double       // 0...360
     @Binding var saturation: Double // 0...1
+    var onDrag: (() -> Void)? = nil
     var onCommit: () -> Void
 
     private var colorLabel: String {
@@ -170,60 +171,65 @@ struct HSVColorWheel: View {
         GeometryReader { geo in
             let size = min(geo.size.width, geo.size.height)
             let radius = size / 2
+            let ringWidth = size * 0.225
+            let innerSize = max(size - ringWidth * 2, 1)
+            let trackRadius = radius - ringWidth / 2
+            let knobSize = max(ringWidth * 0.70, 26)
+            // 0° at 3 o'clock, increasing counter-clockwise (matching Android Smart Life wheel)
             let angle = hue * .pi / 180.0
-            let dist = saturation * (radius - 12)
-            let knobX = radius + cos(angle) * dist
-            let knobY = radius + sin(angle) * dist
+            let knobX = radius + cos(angle) * trackRadius
+            let knobY = radius - sin(angle) * trackRadius
+            let activeColor = Color(hue: hue / 360.0, saturation: saturation, brightness: 1)
 
             ZStack {
                 Circle()
-                    .fill(
+                    .strokeBorder(
                         AngularGradient(
                             gradient: Gradient(colors: [
                                 Color(hue: 0.0, saturation: 1, brightness: 1),
-                                Color(hue: 1 / 6, saturation: 1, brightness: 1),
-                                Color(hue: 2 / 6, saturation: 1, brightness: 1),
-                                Color(hue: 3 / 6, saturation: 1, brightness: 1),
-                                Color(hue: 4 / 6, saturation: 1, brightness: 1),
                                 Color(hue: 5 / 6, saturation: 1, brightness: 1),
-                                Color(hue: 1.0, saturation: 1, brightness: 1)
+                                Color(hue: 4 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 3 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 2 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 1 / 6, saturation: 1, brightness: 1),
+                                Color(hue: 0.0, saturation: 1, brightness: 1)
                             ]),
                             center: .center
-                        )
+                        ),
+                        lineWidth: ringWidth
                     )
                     .overlay(
-                        RadialGradient(
-                            colors: [.white, .white.opacity(0)],
-                            center: .center,
-                            startRadius: 0,
-                            endRadius: radius
-                        )
+                        Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
                     )
-                    .overlay(
-                        Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1.5)
-                    )
-                    .shadow(color: Color(hue: hue / 360.0, saturation: saturation, brightness: 1).opacity(0.45), radius: 20)
+                    .shadow(color: activeColor.opacity(0.42), radius: 18)
 
                 Circle()
-                    .fill(Color(red: 14 / 255, green: 10 / 255, blue: 18 / 255).opacity(0.76))
-                    .frame(width: size * 0.44, height: size * 0.44)
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                    .fill(Color(red: 12 / 255, green: 12 / 255, blue: 15 / 255).opacity(0.92))
+                    .frame(width: innerSize, height: innerSize)
+                    .overlay(
+                        Circle().strokeBorder(Color.black.opacity(0.65), lineWidth: 2)
+                    )
+                    .overlay(
+                        Circle()
+                            .inset(by: 5)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    )
                     .overlay {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 3) {
                             Text(colorLabel)
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                             Text("Hue: \(Int(round(hue)))°")
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.68))
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.66))
                         }
                     }
 
                 Circle()
-                    .fill(Color(hue: hue / 360.0, saturation: saturation, brightness: 1))
-                    .frame(width: 24, height: 24)
-                    .overlay(Circle().stroke(.white, lineWidth: 2.5))
-                    .shadow(color: .black.opacity(0.45), radius: 5)
+                    .fill(activeColor)
+                    .frame(width: knobSize, height: knobSize)
+                    .overlay(Circle().stroke(.white, lineWidth: 3))
+                    .shadow(color: .black.opacity(0.5), radius: 5)
                     .position(x: knobX, y: knobY)
             }
             .frame(width: size, height: size)
@@ -233,9 +239,10 @@ struct HSVColorWheel: View {
                     .onChanged { drag in
                         let dx = drag.location.x - radius
                         let dy = drag.location.y - radius
-                        let rawAngle = atan2(dy, dx) * 180.0 / .pi
+                        guard hypot(dx, dy) > 4 else { return }
+                        let rawAngle = atan2(-dy, dx) * 180.0 / .pi
                         hue = rawAngle < 0 ? rawAngle + 360.0 : rawAngle
-                        saturation = min(max(hypot(dx, dy) / max(radius - 12, 1), 0), 1)
+                        onDrag?()
                     }
                     .onEnded { _ in
                         onCommit()

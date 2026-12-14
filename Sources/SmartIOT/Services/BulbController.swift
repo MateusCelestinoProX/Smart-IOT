@@ -368,11 +368,8 @@ final class BulbController {
 
     func scheduleDebouncedCommit() {
         debounceTask?.cancel()
-        debounceTask = Task {
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled else { return }
-            commitCurrentState()
-        }
+        debounceTask = nil
+        commitCurrentState()
     }
 
     func commitCurrentState() {

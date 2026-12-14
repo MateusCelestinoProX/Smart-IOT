@@ -120,10 +120,13 @@ struct ContentView: View {
             VStack(spacing: 20) {
                 switch controller.mode {
                 case .colour:
-                    HSVColorWheel(hue: $controller.hue, saturation: $controller.saturation) {
-                        controller.commitCurrentState()
-                    }
-                    .frame(width: 204, height: 204)
+                    HSVColorWheel(
+                        hue: $controller.hue,
+                        saturation: $controller.saturation,
+                        onDrag: { controller.scheduleDebouncedCommit() },
+                        onCommit: { controller.commitCurrentState() }
+                    )
+                    .frame(width: 210, height: 210)
                     .padding(.top, 2)
 
                     BinauralSlider(
