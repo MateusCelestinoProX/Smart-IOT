@@ -110,7 +110,7 @@ struct BulbProfile: Codable, Identifiable, Equatable {
 @MainActor
 @Observable
 final class BulbController {
-    var deviceName = "T80 Smart bulb"
+    var deviceName = "Lamp"
     var deviceID = "eb319ab41dba9fc4a39b00"
     var macAddress = "bc:35:1e:a2:83:8e"
     var localIP = ""
