@@ -251,3 +251,125 @@ struct HSVColorWheel: View {
         }
     }
 }
+
+struct WhiteTemperatureArc: View {
+    @Binding var kelvinPct: Double // 0 (2700K warm) ... 100 (6500K cool)
+    var onDrag: (() -> Void)? = nil
+    var onCommit: () -> Void
+
+    private var kelvinValue: Int {
+        Int(round(2700 + (kelvinPct / 100.0) * 3800))
+    }
+
+    private var activeColor: Color {
+        let t = min(max(kelvinPct / 100.0, 0), 1)
+        if t <= 0.55 {
+            let p = t / 0.55
+            return Color(
+                red: 1.0,
+                green: 0.78 + (1.0 - 0.78) * p,
+                blue: 0.36 + (1.0 - 0.36) * p
+            )
+        } else {
+            let p = (t - 0.55) / 0.45
+            return Color(
+                red: 1.0 - (1.0 - 0.83) * p,
+                green: 1.0 - (1.0 - 0.93) * p,
+                blue: 1.0
+            )
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = min(geo.size.width, geo.size.height)
+            let radius = size / 2
+            let ringWidth = size * 0.225
+            let innerSize = max(size - ringWidth * 2, 1)
+            let trackRadius = radius - ringWidth / 2
+            let knobSize = max(ringWidth * 0.70, 26)
+            // 135° (bottom-left, 0%) -> 270° (top, 50%) -> 405°/45° (bottom-right, 100%)
+            let angleRad = (135.0 + (min(max(kelvinPct, 0), 100) / 100.0) * 270.0) * .pi / 180.0
+            let knobX = radius + cos(angleRad) * trackRadius
+            let knobY = radius + sin(angleRad) * trackRadius
+
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: 0.75)
+                    .rotation(.degrees(135))
+                    .stroke(
+                        AngularGradient(
+                            gradient: Gradient(stops: [
+                                .init(color: Color(red: 1.0, green: 0.78, blue: 0.36), location: 0.0),
+                                .init(color: Color(red: 1.0, green: 0.95, blue: 0.84), location: 0.35),
+                                .init(color: .white, location: 0.55),
+                                .init(color: Color(red: 0.83, green: 0.93, blue: 1.0), location: 1.0)
+                            ]),
+                            center: .center,
+                            startAngle: .degrees(135),
+                            endAngle: .degrees(405)
+                        ),
+                        style: StrokeStyle(lineWidth: ringWidth, lineCap: .round)
+                    )
+                    .frame(width: max(size - ringWidth, 1), height: max(size - ringWidth, 1))
+                    .shadow(color: activeColor.opacity(0.32), radius: 18)
+
+                Circle()
+                    .fill(Color(red: 12 / 255, green: 12 / 255, blue: 15 / 255).opacity(0.92))
+                    .frame(width: innerSize, height: innerSize)
+                    .overlay(
+                        Circle().strokeBorder(Color.black.opacity(0.65), lineWidth: 2)
+                    )
+                    .overlay(
+                        Circle()
+                            .inset(by: 5)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                    .overlay {
+                        VStack(spacing: 3) {
+                            Text("\(Int(round(kelvinPct)))%")
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("Temperatura da cor")
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.66))
+                            Text("\(kelvinValue)K")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.48))
+                        }
+                    }
+
+                Circle()
+                    .fill(activeColor)
+                    .frame(width: knobSize, height: knobSize)
+                    .overlay(Circle().stroke(.white, lineWidth: 3))
+                    .shadow(color: .black.opacity(0.5), radius: 5)
+                    .position(x: knobX, y: knobY)
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        let dx = drag.location.x - radius
+                        let dy = drag.location.y - radius
+                        guard hypot(dx, dy) > 4 else { return }
+                        var deg = atan2(dy, dx) * 180.0 / .pi
+                        if deg < 0 { deg += 360.0 }
+                        var rel = deg - 135.0
+                        if rel < 0 { rel += 360.0 }
+
+                        if rel <= 270.0 {
+                            kelvinPct = (rel / 270.0) * 100.0
+                        } else {
+                            kelvinPct = rel < 315.0 ? 100.0 : 0.0
+                        }
+                        onDrag?()
+                    }
+                    .onEnded { _ in
+                        onCommit()
+                    }
+            )
+        }
+    }
+}

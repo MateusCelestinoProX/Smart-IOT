@@ -168,26 +168,13 @@ struct ContentView: View {
                     )
 
                 case .white:
-                    Spacer(minLength: 8)
-                    BinauralSlider(
-                        title: "TEMPERATURA (KELVIN)",
-                        valueText: "\(Int(2700 + (controller.kelvinPct / 100.0) * 3800))K",
-                        value: $controller.kelvinPct,
-                        range: 0...100,
-                        gradient: LinearGradient(
-                            colors: [
-                                Color(red: 1.0, green: 0.62, blue: 0.25),
-                                .white,
-                                Color(red: 0.65, green: 0.85, blue: 1.0)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        onEditingChanged: { editing in
-                            if !editing { controller.commitCurrentState() }
-                            else { controller.scheduleDebouncedCommit() }
-                        }
+                    WhiteTemperatureArc(
+                        kelvinPct: $controller.kelvinPct,
+                        onDrag: { controller.scheduleDebouncedCommit() },
+                        onCommit: { controller.commitCurrentState() }
                     )
+                    .frame(width: 210, height: 210)
+                    .padding(.top, 2)
 
                     BinauralSlider(
                         title: "INTENSIDADE",
@@ -204,7 +191,6 @@ struct ContentView: View {
                             else { controller.scheduleDebouncedCommit() }
                         }
                     )
-                    Spacer(minLength: 8)
 
                 case .scenes:
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
