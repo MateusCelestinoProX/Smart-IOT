@@ -596,7 +596,7 @@ struct ContentView: View {
                         ForEach(filteredShaders) { shader in
                             let isSelected = controller.selectedShader.id == shader.id
                             Button {
-                                controller.selectedShader = shader
+                                controller.selectShader(shader)
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(shader.title)

@@ -136,8 +136,10 @@ final class BulbController {
 
     private var debounceTask: Task<Void, Never>?
     private var bridgeWorkerTask: Task<Void, Never>?
+    private var shaderRotationTask: Task<Void, Never>?
     private var pendingBridgeArgs: [String]?
     private let processRegistry = ProcessRegistry()
+    private static let lastShaderDefaultsKey = "SmartIOT.lastShaderID"
 
     private final class ProcessRegistry: @unchecked Sendable {
         private let lock = NSLock()
@@ -222,9 +224,42 @@ final class BulbController {
     ]
 
     init() {
+        selectedShader = Self.pickInitialShader()
+        UserDefaults.standard.set(selectedShader.id, forKey: Self.lastShaderDefaultsKey)
         loadProfiles()
+        startShaderRotation()
         Task {
             await loadConfigAndSync()
+        }
+    }
+
+    private static func pickInitialShader() -> BinauralShader {
+        let lastID = UserDefaults.standard.string(forKey: lastShaderDefaultsKey)
+        let candidates = BinauralShader.all.filter { $0.id != lastID }
+        return (candidates.isEmpty ? BinauralShader.all : candidates).randomElement() ?? BinauralShader.all[0]
+    }
+
+    func selectShader(_ shader: BinauralShader) {
+        selectedShader = shader
+        UserDefaults.standard.set(shader.id, forKey: Self.lastShaderDefaultsKey)
+        startShaderRotation()
+    }
+
+    func rotateShaderNow() {
+        let candidates = BinauralShader.all.filter { $0.id != selectedShader.id }
+        guard let next = (candidates.isEmpty ? BinauralShader.all : candidates).randomElement() else { return }
+        selectedShader = next
+        UserDefaults.standard.set(next.id, forKey: Self.lastShaderDefaultsKey)
+    }
+
+    private func startShaderRotation() {
+        shaderRotationTask?.cancel()
+        shaderRotationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                guard !Task.isCancelled, let self else { break }
+                self.rotateShaderNow()
+            }
         }
     }
 
@@ -512,6 +547,8 @@ final class BulbController {
         debounceTask = nil
         bridgeWorkerTask?.cancel()
         bridgeWorkerTask = nil
+        shaderRotationTask?.cancel()
+        shaderRotationTask = nil
         pendingBridgeArgs = nil
         processRegistry.terminateAll()
     }

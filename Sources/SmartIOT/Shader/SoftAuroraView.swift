@@ -101,6 +101,10 @@ struct SoftAuroraView: NSViewRepresentable {
         private var moduleLibraries: [String: MTLLibrary] = [:]
         private var pipelineCache: [String: MTLRenderPipelineState] = [:]
         private var activePipeline: MTLRenderPipelineState?
+        private var previousPipeline: MTLRenderPipelineState?
+        private var activeShaderID: String?
+        private var transitionStartTime: CFTimeInterval = 0
+        private let transitionDuration: CFTimeInterval = 2.5
         private let startTime = CACurrentMediaTime()
 
         private var currentColor1 = SIMD3<Float>(0.45, 0.25, 0.95)
@@ -189,8 +193,11 @@ struct SoftAuroraView: NSViewRepresentable {
         }
 
         func ensurePipeline(for shader: BinauralShader) {
+            if activeShaderID == shader.id, activePipeline != nil {
+                return
+            }
             if let cached = pipelineCache[shader.id] {
-                activePipeline = cached
+                activatePipeline(cached, for: shader.id)
                 return
             }
             guard let device, !commonSource.isEmpty else { return }
@@ -215,13 +222,29 @@ struct SoftAuroraView: NSViewRepresentable {
             desc.vertexFunction = library.makeFunction(name: "binauralVertex")
             desc.fragmentFunction = library.makeFunction(name: shader.functionName)
             desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+            desc.colorAttachments[0].isBlendingEnabled = true
+            desc.colorAttachments[0].rgbBlendOperation = .add
+            desc.colorAttachments[0].alphaBlendOperation = .add
+            desc.colorAttachments[0].sourceRGBBlendFactor = .blendAlpha
+            desc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusBlendAlpha
+            desc.colorAttachments[0].sourceAlphaBlendFactor = .one
+            desc.colorAttachments[0].destinationAlphaBlendFactor = .zero
             do {
                 let pso = try device.makeRenderPipelineState(descriptor: desc)
                 pipelineCache[shader.id] = pso
-                activePipeline = pso
+                activatePipeline(pso, for: shader.id)
             } catch {
                 NSLog("Metal PSO error (\(shader.functionName)): \(error)")
             }
+        }
+
+        private func activatePipeline(_ pso: MTLRenderPipelineState, for shaderID: String) {
+            if let current = activePipeline, activeShaderID != shaderID {
+                previousPipeline = current
+                transitionStartTime = CACurrentMediaTime()
+            }
+            activePipeline = pso
+            activeShaderID = shaderID
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -266,9 +289,33 @@ struct SoftAuroraView: NSViewRepresentable {
                 uShaderMode: 0
             )
 
-            encoder.setRenderPipelineState(activePipeline)
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SoftAuroraUniforms>.stride, index: 0)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            let now = CACurrentMediaTime()
+            if let prev = previousPipeline {
+                let rawT = Float(max(0.0, min(1.0, (now - transitionStartTime) / transitionDuration)))
+                let smoothT = rawT * rawT * (3.0 - 2.0 * rawT)
+                if rawT >= 1.0 {
+                    previousPipeline = nil
+                    encoder.setRenderPipelineState(activePipeline)
+                    encoder.setBlendColor(red: 0, green: 0, blue: 0, alpha: 1.0)
+                    encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SoftAuroraUniforms>.stride, index: 0)
+                    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+                } else {
+                    encoder.setRenderPipelineState(prev)
+                    encoder.setBlendColor(red: 0, green: 0, blue: 0, alpha: 1.0)
+                    encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SoftAuroraUniforms>.stride, index: 0)
+                    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+
+                    encoder.setRenderPipelineState(activePipeline)
+                    encoder.setBlendColor(red: 0, green: 0, blue: 0, alpha: smoothT)
+                    encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SoftAuroraUniforms>.stride, index: 0)
+                    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+                }
+            } else {
+                encoder.setRenderPipelineState(activePipeline)
+                encoder.setBlendColor(red: 0, green: 0, blue: 0, alpha: 1.0)
+                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SoftAuroraUniforms>.stride, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
             encoder.endEncoding()
 
             commandBuffer.present(drawable)
