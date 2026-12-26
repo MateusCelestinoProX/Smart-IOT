@@ -27,6 +27,60 @@ Controlador nativo para **macOS** (SwiftUI + Metal + Glassmorphism) para lâmpad
 
 ---
 
+## Atalho Global (macOS / Thor)
+
+- **Atalho:** `Option + S` (`alt+s`)
+- **Aplicativo alvo:** `/Applications/Smart IOT.app` (substitui o antigo mapeamento de `SimpleLogin` no Thor)
+- **Configuração local do Thor:** `~/Library/Application Support/Thor/apps.json`
+
+```json
+{
+  "appBundleURL" : "file:\/\/\/Applications\/Smart%20IOT.app",
+  "appDisplayName" : "Smart IOT",
+  "shortcut" : "alt+s"
+}
+```
+
+> Após alterar `apps.json` manualmente, reinicie o Thor (`killall Thor && open -a Thor`) para recarregar o registro de teclas globais.
+
+---
+
+## Protocolo da Lâmpada (Elgin T80 / Tuya v3.5)
+
+Comunicação direta em LAN via `TinyTuya` (`Backend/bulb_bridge.py`).
+
+| DPS | Função | Formato / Escala |
+| :--- | :--- | :--- |
+| `20` | Energia (On/Off) | `bool` |
+| `21` | Modo | `"white"` ou `"colour"` |
+| `22` | Brilho (modo branco) | `10–1000` (`1%–100%`) |
+| `23` | Temperatura de cor | `0–1000` (`2700K–6500K`) |
+| `24` | Cor (`colour_data_v2`) | Hex 12 dígitos `HHHHSSSSVVVV` (`H`: `0–359°`, `S`: `0–1000`, `V`: `10–1000`) |
+| `25` | Cena nativa (`scene_data_v2`) | Hex fixo (não suporta 360 passos de `1° / 70s`) |
+
+---
+
+## Modo Auto Hue (`+1° / 70s`)
+
+- **Escala:** avança `+1°` no `Hue` (`0° → 359° → 0°`) a cada `70` segundos (ciclo completo de `7h`), preservando saturação e brilho atuais.
+- **UI Liquid Glass:** botão dedicado `AutoHueToggleButton` na janela principal (`ContentView.swift`) e em versão compacta no widget da barra de menu (`SmartIOTApp.swift`), com anel arco-íris, leitura `Hue atual → próximo`, contagem regressiva em segundos e barra de progresso.
+- **Ativação atômica:** ao ligar com a lâmpada apagada, `BulbController` envia `hsv <h> <s> <v> on` (`DPS 20 + 21 + 24` no mesmo pacote Tuya); a fila coalescente `runBridgeAsync` preserva a flag `"on"` mesmo se outro ajuste `hsv` sobrescrever o comando pendente.
+- **Precisão e blindagem macOS:**
+  - Timer baseado em relógio de parede (`Date` / `autoHueNextTickDate`), evitando drift acumulado durante o ciclo de `7h`.
+  - Proteção contra **App Nap** e **Automatic Termination** via `ProcessInfo.beginActivity(.userInitiatedAllowingIdleSystemSleep)` e `disableAutomaticTermination(...)` enquanto o Auto Hue estiver ativo (liberados ao pausar ou encerrar).
+  - Corrida de boot protegida: se o modo for ativado antes de `loadConfigAndSync()` concluir, o sync preserva `mode = .colour`, `isPoweredOn = true` e força envio com `"on"`.
+  - Sem credenciais LAN (`IP` / `Local Key`), exibe `"Auto Hue aguardando LAN..."`.
+- **Requisito de execução:** o app **precisa permanecer aberto** (em primeiro plano, em segundo plano ou minimizado). Quando a janela fica oculta/minimizada, o Metal (`SoftAuroraView`) pausa a GPU (`view.isPaused = true`) e reduz para `15 FPS` fora de foco **sem pausar o timer do Auto Hue**. Fechar no botão vermelho (`X`) ou pressionar `Cmd+Q` encerra o processo e interrompe o ciclo.
+
+---
+
+## Persistência Local
+
+- **Configuração LAN:** `~/Library/Application Support/SmartIOT/config.json` (`device_id`, `mac`, `ip`, `local_key`, `version`, `name`).
+- **Perfis salvos:** `~/Library/Application Support/SmartIOT/profiles.json`.
+
+---
+
 ## Build, Empacotamento e Deploy
 
 ```bash
@@ -38,7 +92,12 @@ Backend/.venv/bin/pip install tinytuya tuya-device-sharing-sdk qrcode pillow
 swift build -c release
 
 # 3. Empacotar bundle macOS
-APP_NAME="Smart IOT" BUNDLE_ID="com.mateuscelestino.smartiot" Scripts/package_app.sh release
+APP_NAME="SmartIOT" SIGNING_MODE=adhoc Scripts/package_app.sh release
+
+# 4. Instalar em /Applications e validar assinatura
+rm -rf "/Applications/Smart IOT.app"
+cp -R "SmartIOT.app" "/Applications/Smart IOT.app"
+codesign --verify --deep --strict "/Applications/Smart IOT.app"
 ```
 
 ---
