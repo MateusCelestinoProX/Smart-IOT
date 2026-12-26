@@ -144,6 +144,7 @@ final class BulbController {
     private var shaderRotationTask: Task<Void, Never>?
     private var autoHueTask: Task<Void, Never>?
     private var autoHueNextTickDate: Date?
+    private var autoHueActivity: NSObjectProtocol?
     private var pendingBridgeArgs: [String]?
     private let processRegistry = ProcessRegistry()
     private static let lastShaderDefaultsKey = "SmartIOT.lastShaderID"
@@ -345,9 +346,13 @@ final class BulbController {
         isAutoHueActive = true
         autoHueSecondsRemaining = Self.autoHueIntervalSeconds
         autoHueNextTickDate = Date().addingTimeInterval(TimeInterval(Self.autoHueIntervalSeconds))
-        statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
-
-        commitCurrentState(ensurePowerOn: wasOff)
+        beginAutoHueActivityAssertion()
+        if localIP.isEmpty || localKey.isEmpty {
+            statusMessage = "Auto Hue aguardando LAN..."
+        } else {
+            statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+            commitCurrentState(ensurePowerOn: wasOff)
+        }
 
         autoHueTask?.cancel()
         autoHueTask = Task { [weak self] in
@@ -387,6 +392,7 @@ final class BulbController {
         autoHueNextTickDate = nil
         isAutoHueActive = false
         autoHueSecondsRemaining = Self.autoHueIntervalSeconds
+        endAutoHueActivityAssertion()
         if updateStatus {
             if isConnectedLAN && !localIP.isEmpty {
                 statusMessage = "LAN Local · \(localIP)"
@@ -394,6 +400,22 @@ final class BulbController {
                 statusMessage = "Auto Hue pausado · \(normalizedHueInt)°"
             }
         }
+    }
+
+    private func beginAutoHueActivityAssertion() {
+        guard autoHueActivity == nil else { return }
+        autoHueActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Smart IOT Auto Hue (+1°/70s)"
+        )
+        ProcessInfo.processInfo.disableAutomaticTermination("Smart IOT Auto Hue active")
+    }
+
+    private func endAutoHueActivityAssertion() {
+        guard let activity = autoHueActivity else { return }
+        ProcessInfo.processInfo.endActivity(activity)
+        autoHueActivity = nil
+        ProcessInfo.processInfo.enableAutomaticTermination("Smart IOT Auto Hue active")
     }
 
     func resetAutoHueCountdown() {
@@ -608,6 +630,12 @@ final class BulbController {
         }
         if !localIP.isEmpty && !localKey.isEmpty {
             await refreshStatus()
+            if isAutoHueActive {
+                mode = .colour
+                isPoweredOn = true
+                statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+                commitCurrentState(ensurePowerOn: true)
+            }
         } else {
             statusMessage = "Preview Visual · Configure IP/Key em LAN"
         }
@@ -650,7 +678,16 @@ final class BulbController {
     }
 
     private func runBridgeAsync(_ args: [String]) {
-        pendingBridgeArgs = args
+        if let existing = pendingBridgeArgs,
+           existing.first == "hsv",
+           existing.count >= 5,
+           existing[4] == "on",
+           args.first == "hsv",
+           args.count == 4 {
+            pendingBridgeArgs = args + ["on"]
+        } else {
+            pendingBridgeArgs = args
+        }
         guard bridgeWorkerTask == nil else { return }
 
         bridgeWorkerTask = Task { [weak self] in
@@ -662,6 +699,9 @@ final class BulbController {
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     if (json["ok"] as? Bool) == true {
                         self.isConnectedLAN = true
+                        if self.isAutoHueActive {
+                            self.statusMessage = "Auto Hue · \(self.normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+                        }
                     } else if let err = json["error"] as? String {
                         self.statusMessage = err
                     }
@@ -681,6 +721,7 @@ final class BulbController {
         autoHueTask = nil
         autoHueNextTickDate = nil
         isAutoHueActive = false
+        endAutoHueActivityAssertion()
         pendingBridgeArgs = nil
         processRegistry.terminateAll()
     }
