@@ -169,6 +169,21 @@ struct ContentView: View {
                         }
                     )
 
+                    AutoHueToggleButton(
+                        isActive: controller.isAutoHueActive,
+                        currentHue: controller.normalizedHueInt,
+                        nextHue: controller.nextAutoHueInt,
+                        secondsRemaining: controller.autoHueSecondsRemaining,
+                        intervalSeconds: BulbController.autoHueIntervalSeconds,
+                        progress: controller.autoHueProgress,
+                        accentColor: controller.swiftAccentColor,
+                        action: {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                controller.toggleAutoHue()
+                            }
+                        }
+                    )
+
                 case .white:
                     WhiteTemperatureArc(
                         kelvinPct: $controller.kelvinPct,
@@ -237,21 +252,6 @@ struct ContentView: View {
                         }
                     }
                 }
-
-                AutoHueToggleButton(
-                    isActive: controller.isAutoHueActive,
-                    currentHue: controller.normalizedHueInt,
-                    nextHue: controller.nextAutoHueInt,
-                    secondsRemaining: controller.autoHueSecondsRemaining,
-                    intervalSeconds: BulbController.autoHueIntervalSeconds,
-                    progress: controller.autoHueProgress,
-                    accentColor: controller.swiftAccentColor,
-                    action: {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                            controller.toggleAutoHue()
-                        }
-                    }
-                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -115,13 +115,50 @@ def cmd_white(brightness_pct: float, temp_pct: float) -> dict[str, Any]:
     bulb = make_bulb(cfg)
     b = max(1, min(100, int(round(brightness_pct))))
     t = max(0, min(100, int(round(temp_pct))))
-    res = bulb.set_white_percentage(brightness=b, colourtemp=t)
-    return {"ok": "Error" not in res, "result": res}
+    b_dps = max(10, min(1000, b * 10))
+    t_dps = max(0, min(1000, t * 10))
+    res = bulb.set_multiple_values({
+        "20": True,
+        "21": "white",
+        "22": b_dps,
+        "23": t_dps,
+    })
+    return {
+        "ok": "Error" not in res,
+        "mode": "white",
+        "brightness": b_dps,
+        "colour_temp": t_dps,
+        "result": res,
+    }
 
 
-def cmd_hsv(h_deg: float, s_pct: float, v_pct: float, power_on: bool = False) -> dict[str, Any]:
+def cmd_hsv(
+    h_deg: float,
+    s_pct: float,
+    v_pct: float,
+    power_on: bool = False,
+    guard_colour: bool = False,
+) -> dict[str, Any]:
     cfg = load_config()
     bulb = make_bulb(cfg)
+    if guard_colour:
+        raw = bulb.status()
+        if "Error" in raw:
+            return {"ok": False, "error": raw.get("Error"), "raw": raw}
+        dps = raw.get("dps", {})
+        is_on = bool(dps.get("20", dps.get("1", False)))
+        current_mode = str(dps.get("21", ""))
+        if not is_on or current_mode != "colour":
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "powered_off" if not is_on else "mode_changed",
+                "power": is_on,
+                "mode": current_mode,
+                "brightness": int(dps.get("22", 1000)),
+                "colour_temp": int(dps.get("23", 0)),
+                "colour_data": dps.get("24", ""),
+            }
     h = max(0, min(360, int(round(h_deg)))) % 360
     s = max(0, min(1000, int(round((s_pct / 100.0) * 1000))))
     v = max(10, min(1000, int(round((v_pct / 100.0) * 1000))))
@@ -169,8 +206,10 @@ def main() -> int:
         elif cmd == "white":
             out = cmd_white(float(sys.argv[2]), float(sys.argv[3]))
         elif cmd == "hsv":
-            ensure_on = len(sys.argv) > 5 and sys.argv[5].lower() in ("1", "true", "on", "yes")
-            out = cmd_hsv(float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), ensure_on)
+            extra = [a.lower() for a in sys.argv[5:]]
+            guard_colour = "--if-colour" in extra or "if_colour" in extra
+            ensure_on = any(a in ("1", "true", "on", "yes") for a in extra if a not in ("--if-colour", "if_colour"))
+            out = cmd_hsv(float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), ensure_on, guard_colour)
         elif cmd == "colour":
             bp = float(sys.argv[5]) if len(sys.argv) > 5 else None
             out = cmd_colour(int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), bp)

@@ -139,13 +139,20 @@ final class BulbController {
     var showProfileManager = false
     var savedProfiles: [BulbProfile] = []
 
+    private struct PendingBridgeCommand {
+        let args: [String]
+        let generation: Int
+        let isAutoHueTick: Bool
+    }
+
     private var debounceTask: Task<Void, Never>?
     private var bridgeWorkerTask: Task<Void, Never>?
     private var shaderRotationTask: Task<Void, Never>?
     private var autoHueTask: Task<Void, Never>?
     private var autoHueNextTickDate: Date?
     private var autoHueActivity: NSObjectProtocol?
-    private var pendingBridgeArgs: [String]?
+    private var modeGeneration = 0
+    private var pendingBridgeCommand: PendingBridgeCommand?
     private let processRegistry = ProcessRegistry()
     private static let lastShaderDefaultsKey = "SmartIOT.lastShaderID"
 
@@ -312,10 +319,29 @@ final class BulbController {
         return min(max(elapsed / total, 0), 1)
     }
 
+    private func autoHueStatusText(hue: Int) -> String {
+        "Auto Hue · \(hue)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+    }
+
+    private func whiteStatusText() -> String {
+        let k = Int(round(2700 + (kelvinPct / 100.0) * 3800))
+        return "Branco · \(k)K · \(Int(round(brightness)))%"
+    }
+
+    private func dropPendingAutoHueTick() {
+        if pendingBridgeCommand?.isAutoHueTick == true {
+            pendingBridgeCommand = nil
+        }
+    }
+
     func togglePower() {
         isPoweredOn.toggle()
-        if !isPoweredOn && isAutoHueActive {
-            stopAutoHue(updateStatus: false)
+        modeGeneration += 1
+        if !isPoweredOn {
+            if isAutoHueActive {
+                stopAutoHue(updateStatus: false)
+            }
+            pendingBridgeCommand = nil
         }
         let state = isPoweredOn ? "on" : "off"
         statusMessage = isPoweredOn ? "Ligada" : "Desligada"
@@ -323,11 +349,30 @@ final class BulbController {
     }
 
     func selectMode(_ newMode: BulbMode) {
+        let previousMode = mode
         mode = newMode
-        if newMode == .white && isAutoHueActive {
+        modeGeneration += 1
+        if newMode != .colour && isAutoHueActive {
             stopAutoHue(updateStatus: false)
         }
-        commitCurrentState()
+        dropPendingAutoHueTick()
+        switch newMode {
+        case .scenes:
+            if previousMode == .white {
+                statusMessage = whiteStatusText()
+            } else if isConnectedLAN && !localIP.isEmpty {
+                statusMessage = "LAN Local · \(localIP)"
+            }
+        case .white:
+            isPoweredOn = true
+            statusMessage = whiteStatusText()
+            commitCurrentState()
+        case .colour:
+            statusMessage = (isConnectedLAN && !localIP.isEmpty)
+                ? "LAN Local · \(localIP)"
+                : "Cor · \(normalizedHueInt)°"
+            commitCurrentState()
+        }
     }
 
     func toggleAutoHue() {
@@ -341,6 +386,8 @@ final class BulbController {
     func startAutoHue() {
         let wasOff = !isPoweredOn
         mode = .colour
+        modeGeneration += 1
+        let generation = modeGeneration
         hue = Double(normalizedHueInt)
         isPoweredOn = true
         isAutoHueActive = true
@@ -350,7 +397,7 @@ final class BulbController {
         if localIP.isEmpty || localKey.isEmpty {
             statusMessage = "Auto Hue aguardando LAN..."
         } else {
-            statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+            statusMessage = autoHueStatusText(hue: normalizedHueInt)
             commitCurrentState(ensurePowerOn: wasOff)
         }
 
@@ -359,7 +406,17 @@ final class BulbController {
             let interval = TimeInterval(Self.autoHueIntervalSeconds)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, let self, self.isAutoHueActive else { break }
+                guard !Task.isCancelled, let self else { break }
+                guard self.isAutoHueActive,
+                      self.mode == .colour,
+                      self.isPoweredOn,
+                      self.modeGeneration == generation
+                else {
+                    if self.isAutoHueActive && self.modeGeneration == generation {
+                        self.stopAutoHue(updateStatus: true)
+                    }
+                    break
+                }
 
                 let now = Date()
                 guard let targetDate = self.autoHueNextTickDate else {
@@ -370,14 +427,12 @@ final class BulbController {
 
                 if now >= targetDate {
                     let nextHue = (self.normalizedHueInt + 1) % 360
-                    self.hue = Double(nextHue)
-                    self.statusMessage = "Auto Hue · \(nextHue)° (+1°/\(Self.autoHueIntervalSeconds)s)"
                     let drifted = now.timeIntervalSince(targetDate)
                     self.autoHueNextTickDate = drifted > interval
                         ? now.addingTimeInterval(interval)
                         : targetDate.addingTimeInterval(interval)
                     self.autoHueSecondsRemaining = Self.autoHueIntervalSeconds
-                    self.commitCurrentState()
+                    self.commitAutoHueTick(targetHue: nextHue, generation: generation)
                 } else {
                     let remaining = max(1, Int(ceil(targetDate.timeIntervalSince(now))))
                     self.autoHueSecondsRemaining = min(Self.autoHueIntervalSeconds, remaining)
@@ -392,9 +447,12 @@ final class BulbController {
         autoHueNextTickDate = nil
         isAutoHueActive = false
         autoHueSecondsRemaining = Self.autoHueIntervalSeconds
+        dropPendingAutoHueTick()
         endAutoHueActivityAssertion()
         if updateStatus {
-            if isConnectedLAN && !localIP.isEmpty {
+            if mode == .white {
+                statusMessage = whiteStatusText()
+            } else if isConnectedLAN && !localIP.isEmpty {
                 statusMessage = "LAN Local · \(localIP)"
             } else {
                 statusMessage = "Auto Hue pausado · \(normalizedHueInt)°"
@@ -422,12 +480,15 @@ final class BulbController {
         guard isAutoHueActive else { return }
         autoHueNextTickDate = Date().addingTimeInterval(TimeInterval(Self.autoHueIntervalSeconds))
         autoHueSecondsRemaining = Self.autoHueIntervalSeconds
-        statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+        statusMessage = autoHueStatusText(hue: normalizedHueInt)
     }
 
     func applyPreset(_ preset: AuroraPreset) {
-        if preset.mode == .white && isAutoHueActive {
+        if preset.mode != .colour && isAutoHueActive {
             stopAutoHue(updateStatus: false)
+        }
+        if preset.mode != mode {
+            modeGeneration += 1
         }
         let wasOff = !isPoweredOn
         mode = preset.mode
@@ -495,8 +556,11 @@ final class BulbController {
 
     func applyProfile(_ profile: BulbProfile) {
         let targetMode = BulbMode(rawValue: profile.modeRaw) ?? .colour
-        if targetMode == .white && isAutoHueActive {
+        if targetMode != .colour && isAutoHueActive {
             stopAutoHue(updateStatus: false)
+        }
+        if targetMode != mode {
+            modeGeneration += 1
         }
         let wasOff = !isPoweredOn
         mode = targetMode
@@ -559,8 +623,11 @@ final class BulbController {
         }
         switch mode {
         case .white:
-            runBridgeAsync(["white", "\(Int(brightness))", "\(Int(kelvinPct))"])
-        case .colour, .scenes:
+            if statusMessage.hasPrefix("Auto Hue") || statusMessage.hasPrefix("Branco") {
+                statusMessage = whiteStatusText()
+            }
+            runBridgeAsync(["white", "\(Int(round(brightness)))", "\(Int(round(kelvinPct)))"])
+        case .colour:
             var args = [
                 "hsv",
                 "\(normalizedHueInt)",
@@ -571,7 +638,26 @@ final class BulbController {
                 args.append("on")
             }
             runBridgeAsync(args)
+        case .scenes:
+            break
         }
+    }
+
+    private func commitAutoHueTick(targetHue: Int, generation: Int) {
+        guard isAutoHueActive,
+              mode == .colour,
+              isPoweredOn,
+              modeGeneration == generation,
+              (isConnectedLAN || (!localIP.isEmpty && !localKey.isEmpty))
+        else { return }
+        let args = [
+            "hsv",
+            "\(targetHue)",
+            "\(Int(round(saturation * 100)))",
+            "\(Int(round(brightness)))",
+            "--if-colour"
+        ]
+        runBridgeAsync(args, isAutoHueTick: true, generation: generation)
     }
 
     func scanLAN() {
@@ -630,14 +716,35 @@ final class BulbController {
         }
         if !localIP.isEmpty && !localKey.isEmpty {
             await refreshStatus()
-            if isAutoHueActive {
-                mode = .colour
-                isPoweredOn = true
-                statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
-                commitCurrentState(ensurePowerOn: true)
+            if isAutoHueActive && mode == .colour && isPoweredOn {
+                statusMessage = autoHueStatusText(hue: normalizedHueInt)
+                commitCurrentState(ensurePowerOn: false)
             }
         } else {
             statusMessage = "Preview Visual · Configure IP/Key em LAN"
+        }
+    }
+
+    private func applyStateSnapshot(from json: [String: Any]) {
+        isPoweredOn = (json["power"] as? Bool) ?? isPoweredOn
+        if let m = json["mode"] as? String {
+            mode = (m == "white") ? .white : .colour
+        }
+        if let b = json["brightness"] as? Int {
+            brightness = max(1, min(100, Double(b) / 10.0))
+        }
+        if let t = json["colour_temp"] as? Int {
+            kelvinPct = max(0, min(100, Double(t) / 10.0))
+        }
+        if let hex = json["colour_data"] as? String, hex.count == 12,
+           let hVal = Int(hex.prefix(4), radix: 16),
+           let sVal = Int(hex.dropFirst(4).prefix(4), radix: 16),
+           let vVal = Int(hex.suffix(4), radix: 16) {
+            hue = Double(hVal % 360)
+            saturation = max(0, min(1, Double(sVal) / 1000.0))
+            if mode == .colour {
+                brightness = max(1, min(100, Double(vVal) / 10.0))
+            }
         }
     }
 
@@ -646,63 +753,92 @@ final class BulbController {
             isConnectedLAN = false
             return
         }
+        let genBefore = modeGeneration
         if let data = await runBridge(args: ["status"]),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            (json["ok"] as? Bool) == true {
             isConnectedLAN = true
-            isPoweredOn = (json["power"] as? Bool) ?? isPoweredOn
-            if let m = json["mode"] as? String {
-                mode = (m == "white") ? .white : .colour
+            guard genBefore == modeGeneration else { return }
+            applyStateSnapshot(from: json)
+            if isAutoHueActive && (!isPoweredOn || mode != .colour) {
+                stopAutoHue(updateStatus: false)
+                statusMessage = !isPoweredOn
+                    ? "Auto Hue pausado · Desligada"
+                    : "Auto Hue pausado · \(whiteStatusText())"
+            } else if mode == .white {
+                statusMessage = whiteStatusText()
+            } else {
+                statusMessage = "LAN Local · \(localIP)"
             }
-            if let b = json["brightness"] as? Int {
-                brightness = max(1, min(100, Double(b) / 10.0))
-            }
-            if let t = json["colour_temp"] as? Int {
-                kelvinPct = max(0, min(100, Double(t) / 10.0))
-            }
-            if let hex = json["colour_data"] as? String, hex.count == 12,
-               let hVal = Int(hex.prefix(4), radix: 16),
-               let sVal = Int(hex.dropFirst(4).prefix(4), radix: 16),
-               let vVal = Int(hex.suffix(4), radix: 16) {
-                hue = Double(hVal % 360)
-                saturation = max(0, min(1, Double(sVal) / 1000.0))
-                if mode == .colour {
-                    brightness = max(1, min(100, Double(vVal) / 10.0))
-                }
-            }
-            statusMessage = "LAN Local · \(localIP)"
         } else {
             isConnectedLAN = false
             statusMessage = "Offline / Verifique IP e Local Key"
         }
     }
 
-    private func runBridgeAsync(_ args: [String]) {
-        if let existing = pendingBridgeArgs,
-           existing.first == "hsv",
-           existing.count >= 5,
-           existing[4] == "on",
-           args.first == "hsv",
-           args.count == 4 {
-            pendingBridgeArgs = args + ["on"]
+    private func runBridgeAsync(_ args: [String], isAutoHueTick: Bool = false, generation: Int? = nil) {
+        let cmdGen = generation ?? modeGeneration
+        if isAutoHueTick {
+            guard isAutoHueActive, mode == .colour, isPoweredOn, cmdGen == modeGeneration else { return }
+            if let existing = pendingBridgeCommand, !existing.isAutoHueTick {
+                return
+            }
+            pendingBridgeCommand = PendingBridgeCommand(args: args, generation: cmdGen, isAutoHueTick: true)
+        } else if let existing = pendingBridgeCommand,
+                  !existing.isAutoHueTick,
+                  existing.args.first == "hsv",
+                  existing.args.count >= 5,
+                  existing.args[4] == "on",
+                  args.first == "hsv",
+                  args.count == 4 {
+            pendingBridgeCommand = PendingBridgeCommand(args: args + ["on"], generation: cmdGen, isAutoHueTick: false)
         } else {
-            pendingBridgeArgs = args
+            pendingBridgeCommand = PendingBridgeCommand(args: args, generation: cmdGen, isAutoHueTick: false)
         }
         guard bridgeWorkerTask == nil else { return }
 
         bridgeWorkerTask = Task { [weak self] in
             defer { self?.bridgeWorkerTask = nil }
-            while let self, !Task.isCancelled, let nextArgs = self.pendingBridgeArgs {
-                self.pendingBridgeArgs = nil
-                let data = await self.runBridge(args: nextArgs)
+            while let self, !Task.isCancelled, let nextCmd = self.pendingBridgeCommand {
+                self.pendingBridgeCommand = nil
+                if nextCmd.isAutoHueTick {
+                    guard self.isAutoHueActive,
+                          self.mode == .colour,
+                          self.isPoweredOn,
+                          nextCmd.generation == self.modeGeneration
+                    else { continue }
+                }
+                let data = await self.runBridge(args: nextCmd.args)
                 if let data,
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    if (json["ok"] as? Bool) == true {
+                    if (json["skipped"] as? Bool) == true {
                         self.isConnectedLAN = true
-                        if self.isAutoHueActive {
-                            self.statusMessage = "Auto Hue · \(self.normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+                        guard nextCmd.generation == self.modeGeneration else { continue }
+                        self.modeGeneration += 1
+                        self.stopAutoHue(updateStatus: false)
+                        self.applyStateSnapshot(from: json)
+                        let reason = (json["reason"] as? String) ?? ""
+                        if reason == "powered_off" {
+                            self.statusMessage = "Auto Hue pausado · Desligada"
+                        } else if self.mode == .white {
+                            self.statusMessage = "Auto Hue pausado · \(self.whiteStatusText())"
+                        } else {
+                            self.statusMessage = "Auto Hue pausado · Modo externo"
                         }
-                    } else if let err = json["error"] as? String {
+                    } else if (json["ok"] as? Bool) == true {
+                        self.isConnectedLAN = true
+                        guard nextCmd.generation == self.modeGeneration else { continue }
+                        if nextCmd.isAutoHueTick {
+                            if self.isAutoHueActive && self.mode == .colour && self.isPoweredOn {
+                                if let appliedHue = json["hue"] as? Int {
+                                    self.hue = Double(appliedHue)
+                                }
+                                self.statusMessage = self.autoHueStatusText(hue: self.normalizedHueInt)
+                            }
+                        } else if self.isAutoHueActive && self.mode == .colour && nextCmd.args.first == "hsv" {
+                            self.statusMessage = self.autoHueStatusText(hue: self.normalizedHueInt)
+                        }
+                    } else if let err = json["error"] as? String, nextCmd.generation == self.modeGeneration {
                         self.statusMessage = err
                     }
                 }
@@ -722,7 +858,7 @@ final class BulbController {
         autoHueNextTickDate = nil
         isAutoHueActive = false
         endAutoHueActivityAssertion()
-        pendingBridgeArgs = nil
+        pendingBridgeCommand = nil
         processRegistry.terminateAll()
     }
 
