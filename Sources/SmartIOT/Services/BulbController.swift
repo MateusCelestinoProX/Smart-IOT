@@ -117,6 +117,8 @@ final class BulbController {
     var localKey = ""
     var protocolVersion = "3.4"
 
+    static let autoHueIntervalSeconds = 70
+
     var isPoweredOn = true
     var mode: BulbMode = .colour
     var selectedShader: BinauralShader = BinauralShader.all[0]
@@ -125,6 +127,9 @@ final class BulbController {
     var kelvinPct: Double = 50         // 0 (2700K) ... 100 (6500K)
     var hue: Double = 265              // 0...360
     var saturation: Double = 0.85      // 0...1
+
+    var isAutoHueActive = false
+    var autoHueSecondsRemaining = BulbController.autoHueIntervalSeconds
 
     var isScanning = false
     var isConnectedLAN = false
@@ -137,6 +142,8 @@ final class BulbController {
     private var debounceTask: Task<Void, Never>?
     private var bridgeWorkerTask: Task<Void, Never>?
     private var shaderRotationTask: Task<Void, Never>?
+    private var autoHueTask: Task<Void, Never>?
+    private var autoHueNextTickDate: Date?
     private var pendingBridgeArgs: [String]?
     private let processRegistry = ProcessRegistry()
     private static let lastShaderDefaultsKey = "SmartIOT.lastShaderID"
@@ -289,22 +296,130 @@ final class BulbController {
         return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
     }
 
+    var normalizedHueInt: Int {
+        ((Int(round(hue)) % 360) + 360) % 360
+    }
+
+    var nextAutoHueInt: Int {
+        (normalizedHueInt + 1) % 360
+    }
+
+    var autoHueProgress: Double {
+        guard isAutoHueActive else { return 0 }
+        let total = Double(Self.autoHueIntervalSeconds)
+        let elapsed = total - Double(autoHueSecondsRemaining)
+        return min(max(elapsed / total, 0), 1)
+    }
+
     func togglePower() {
         isPoweredOn.toggle()
+        if !isPoweredOn && isAutoHueActive {
+            stopAutoHue(updateStatus: false)
+        }
         let state = isPoweredOn ? "on" : "off"
         statusMessage = isPoweredOn ? "Ligada" : "Desligada"
         runBridgeAsync(["power", state])
     }
 
+    func selectMode(_ newMode: BulbMode) {
+        mode = newMode
+        if newMode == .white && isAutoHueActive {
+            stopAutoHue(updateStatus: false)
+        }
+        commitCurrentState()
+    }
+
+    func toggleAutoHue() {
+        if isAutoHueActive {
+            stopAutoHue(updateStatus: true)
+        } else {
+            startAutoHue()
+        }
+    }
+
+    func startAutoHue() {
+        let wasOff = !isPoweredOn
+        mode = .colour
+        hue = Double(normalizedHueInt)
+        isPoweredOn = true
+        isAutoHueActive = true
+        autoHueSecondsRemaining = Self.autoHueIntervalSeconds
+        autoHueNextTickDate = Date().addingTimeInterval(TimeInterval(Self.autoHueIntervalSeconds))
+        statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+
+        commitCurrentState(ensurePowerOn: wasOff)
+
+        autoHueTask?.cancel()
+        autoHueTask = Task { [weak self] in
+            let interval = TimeInterval(Self.autoHueIntervalSeconds)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.isAutoHueActive else { break }
+
+                let now = Date()
+                guard let targetDate = self.autoHueNextTickDate else {
+                    self.autoHueNextTickDate = now.addingTimeInterval(interval)
+                    self.autoHueSecondsRemaining = Self.autoHueIntervalSeconds
+                    continue
+                }
+
+                if now >= targetDate {
+                    let nextHue = (self.normalizedHueInt + 1) % 360
+                    self.hue = Double(nextHue)
+                    self.statusMessage = "Auto Hue · \(nextHue)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+                    let drifted = now.timeIntervalSince(targetDate)
+                    self.autoHueNextTickDate = drifted > interval
+                        ? now.addingTimeInterval(interval)
+                        : targetDate.addingTimeInterval(interval)
+                    self.autoHueSecondsRemaining = Self.autoHueIntervalSeconds
+                    self.commitCurrentState()
+                } else {
+                    let remaining = max(1, Int(ceil(targetDate.timeIntervalSince(now))))
+                    self.autoHueSecondsRemaining = min(Self.autoHueIntervalSeconds, remaining)
+                }
+            }
+        }
+    }
+
+    func stopAutoHue(updateStatus: Bool = true) {
+        autoHueTask?.cancel()
+        autoHueTask = nil
+        autoHueNextTickDate = nil
+        isAutoHueActive = false
+        autoHueSecondsRemaining = Self.autoHueIntervalSeconds
+        if updateStatus {
+            if isConnectedLAN && !localIP.isEmpty {
+                statusMessage = "LAN Local · \(localIP)"
+            } else {
+                statusMessage = "Auto Hue pausado · \(normalizedHueInt)°"
+            }
+        }
+    }
+
+    func resetAutoHueCountdown() {
+        guard isAutoHueActive else { return }
+        autoHueNextTickDate = Date().addingTimeInterval(TimeInterval(Self.autoHueIntervalSeconds))
+        autoHueSecondsRemaining = Self.autoHueIntervalSeconds
+        statusMessage = "Auto Hue · \(normalizedHueInt)° (+1°/\(Self.autoHueIntervalSeconds)s)"
+    }
+
     func applyPreset(_ preset: AuroraPreset) {
+        if preset.mode == .white && isAutoHueActive {
+            stopAutoHue(updateStatus: false)
+        }
+        let wasOff = !isPoweredOn
         mode = preset.mode
         hue = preset.hue
         saturation = preset.saturation
         brightness = preset.brightness
         kelvinPct = preset.kelvinPct
         isPoweredOn = true
-        statusMessage = "Cena: \(preset.name)"
-        commitCurrentState()
+        if isAutoHueActive {
+            resetAutoHueCountdown()
+        } else {
+            statusMessage = "Cena: \(preset.name)"
+        }
+        commitCurrentState(ensurePowerOn: wasOff)
     }
 
     func suggestedProfileName() -> String {
@@ -357,14 +472,23 @@ final class BulbController {
     }
 
     func applyProfile(_ profile: BulbProfile) {
-        mode = BulbMode(rawValue: profile.modeRaw) ?? .colour
+        let targetMode = BulbMode(rawValue: profile.modeRaw) ?? .colour
+        if targetMode == .white && isAutoHueActive {
+            stopAutoHue(updateStatus: false)
+        }
+        let wasOff = !isPoweredOn
+        mode = targetMode
         hue = profile.hue
         saturation = profile.saturation
         brightness = profile.brightness
         kelvinPct = profile.kelvinPct
         isPoweredOn = true
-        statusMessage = "Perfil: \(profile.name)"
-        commitCurrentState()
+        if isAutoHueActive {
+            resetAutoHueCountdown()
+        } else {
+            statusMessage = "Perfil: \(profile.name)"
+        }
+        commitCurrentState(ensurePowerOn: wasOff)
     }
 
     func clearProfiles() {
@@ -407,7 +531,7 @@ final class BulbController {
         commitCurrentState()
     }
 
-    func commitCurrentState() {
+    func commitCurrentState(ensurePowerOn: Bool = false) {
         guard isConnectedLAN || (!localIP.isEmpty && !localKey.isEmpty) else {
             return
         }
@@ -415,12 +539,16 @@ final class BulbController {
         case .white:
             runBridgeAsync(["white", "\(Int(brightness))", "\(Int(kelvinPct))"])
         case .colour, .scenes:
-            runBridgeAsync([
+            var args = [
                 "hsv",
-                "\(Int(round(hue)))",
+                "\(normalizedHueInt)",
                 "\(Int(round(saturation * 100)))",
                 "\(Int(round(brightness)))"
-            ])
+            ]
+            if ensurePowerOn {
+                args.append("on")
+            }
+            runBridgeAsync(args)
         }
     }
 
@@ -549,6 +677,10 @@ final class BulbController {
         bridgeWorkerTask = nil
         shaderRotationTask?.cancel()
         shaderRotationTask = nil
+        autoHueTask?.cancel()
+        autoHueTask = nil
+        autoHueNextTickDate = nil
+        isAutoHueActive = false
         pendingBridgeArgs = nil
         processRegistry.terminateAll()
     }

@@ -373,3 +373,158 @@ struct WhiteTemperatureArc: View {
         }
     }
 }
+
+struct AutoHueToggleButton: View {
+    let isActive: Bool
+    let currentHue: Int
+    let nextHue: Int
+    let secondsRemaining: Int
+    let intervalSeconds: Int
+    let progress: Double
+    let accentColor: Color
+    var compact: Bool = false
+    let action: () -> Void
+
+    private var rainbowGradient: AngularGradient {
+        AngularGradient(
+            gradient: Gradient(colors: [
+                Color(hue: 0.0, saturation: 1, brightness: 1),
+                Color(hue: 5 / 6, saturation: 1, brightness: 1),
+                Color(hue: 4 / 6, saturation: 1, brightness: 1),
+                Color(hue: 3 / 6, saturation: 1, brightness: 1),
+                Color(hue: 2 / 6, saturation: 1, brightness: 1),
+                Color(hue: 1 / 6, saturation: 1, brightness: 1),
+                Color(hue: 0.0, saturation: 1, brightness: 1)
+            ]),
+            center: .center
+        )
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: compact ? 6 : 8) {
+                HStack(spacing: compact ? 10 : 12) {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(rainbowGradient, lineWidth: compact ? 2.5 : 3)
+                            .frame(width: compact ? 28 : 34, height: compact ? 28 : 34)
+                            .opacity(isActive ? 0.95 : 0.65)
+                            .shadow(color: isActive ? accentColor.opacity(0.65) : .clear, radius: 8)
+
+                        Circle()
+                            .fill(isActive ? accentColor.opacity(0.32) : Color.white.opacity(0.08))
+                            .frame(width: compact ? 20 : 25, height: compact ? 20 : 25)
+
+                        Image(systemName: isActive ? "pause.fill" : "arrow.triangle.2.circlepath")
+                            .font(.system(size: compact ? 9.5 : 11.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(isActive ? "Auto Hue Ativo" : "Auto Hue")
+                                .font(.system(size: compact ? 12 : 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+
+                            if !compact && isActive {
+                                Text("• +\(1)°/\(intervalSeconds)s")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                        }
+
+                        Text(
+                            isActive
+                                ? (compact
+                                    ? "\(currentHue)° → \(nextHue)°"
+                                    : "Hue \(currentHue)° → \(nextHue)° · Ciclo 7h")
+                                : (compact
+                                    ? "+1° / \(intervalSeconds)s"
+                                    : "+1° a cada \(intervalSeconds)s · Ciclo completo 7h")
+                        )
+                        .font(.system(size: compact ? 10 : 10.5, weight: .medium, design: isActive ? .monospaced : .rounded))
+                        .foregroundStyle(.white.opacity(isActive ? 0.82 : 0.62))
+                        .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isActive ? Color.green : Color.white.opacity(0.35))
+                            .frame(width: 6, height: 6)
+                            .shadow(color: isActive ? Color.green.opacity(0.85) : .clear, radius: 4)
+                        Text(isActive ? "\(secondsRemaining)s" : (compact ? "Off" : "Ativar"))
+                            .font(.system(size: compact ? 10.5 : 11, weight: .bold, design: isActive ? .monospaced : .rounded))
+                            .foregroundStyle(.white.opacity(isActive ? 0.98 : 0.82))
+                    }
+                    .padding(.horizontal, compact ? 8 : 10)
+                    .padding(.vertical, compact ? 4 : 5)
+                    .background(
+                        Capsule()
+                            .fill(isActive ? Color.black.opacity(0.28) : Color.white.opacity(0.10))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(isActive ? 0.28 : 0.16), lineWidth: 1)
+                    )
+                }
+
+                if isActive {
+                    GeometryReader { geo in
+                        let width = max(geo.size.width, 1)
+                        let fillWidth = max(4, width * CGFloat(min(max(progress, 0), 1)))
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.white.opacity(0.10))
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [accentColor.opacity(0.75), .white.opacity(0.92)],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: fillWidth)
+                        }
+                    }
+                    .frame(height: 3)
+                    .animation(.linear(duration: 0.9), value: progress)
+                }
+            }
+            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.vertical, compact ? 9 : 11)
+            .frame(maxWidth: .infinity)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: compact ? 14 : 16, style: .continuous)
+                        .fill(isActive ? accentColor.opacity(0.20) : Color.white.opacity(0.06))
+                    if isActive {
+                        LinearGradient(
+                            colors: [accentColor.opacity(0.22), Color.white.opacity(0.04)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: compact ? 14 : 16, style: .continuous))
+                    }
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: compact ? 14 : 16, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isActive
+                                ? [Color.white.opacity(0.42), accentColor.opacity(0.55), Color.white.opacity(0.14)]
+                                : [Color.white.opacity(0.22), Color.white.opacity(0.08), Color.white.opacity(0.04)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: isActive ? accentColor.opacity(0.32) : .clear, radius: 12, x: 0, y: 4)
+        }
+        .buttonStyle(.plain)
+        .help(isActive ? "Parar ciclo automático de cor (+1 hue a cada 70s)" : "Iniciar ciclo automático de cor (+1 hue a cada 70s)")
+    }
+}

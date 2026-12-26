@@ -27,7 +27,7 @@ struct ContentView: View {
             }
             .padding(20)
         }
-        .frame(minWidth: 440, maxWidth: 490, minHeight: 655, maxHeight: 710)
+        .frame(minWidth: 440, maxWidth: 490, minHeight: 705, maxHeight: 760)
         .sheet(isPresented: $controller.showLANSettings) {
             lanSettingsSheet
         }
@@ -92,9 +92,8 @@ struct ContentView: View {
                 let selected = controller.mode == item
                 Button {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        controller.mode = item
+                        controller.selectMode(item)
                     }
-                    controller.commitCurrentState()
                 } label: {
                     Text(item.rawValue)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -116,17 +115,20 @@ struct ContentView: View {
     }
 
     private var mainControlCard: some View {
-        BinauralGlassPanel(cornerRadius: 24, padding: 20, accentGlow: controller.swiftAccentColor) {
-            VStack(spacing: 20) {
+        BinauralGlassPanel(cornerRadius: 24, padding: 18, accentGlow: controller.swiftAccentColor) {
+            VStack(spacing: 16) {
                 switch controller.mode {
                 case .colour:
                     HSVColorWheel(
                         hue: $controller.hue,
                         saturation: $controller.saturation,
                         onDrag: { controller.scheduleDebouncedCommit() },
-                        onCommit: { controller.commitCurrentState() }
+                        onCommit: {
+                            controller.resetAutoHueCountdown()
+                            controller.commitCurrentState()
+                        }
                     )
-                    .frame(width: 210, height: 210)
+                    .frame(width: 204, height: 204)
                     .padding(.top, 2)
 
                     BinauralSlider(
@@ -235,6 +237,21 @@ struct ContentView: View {
                         }
                     }
                 }
+
+                AutoHueToggleButton(
+                    isActive: controller.isAutoHueActive,
+                    currentHue: controller.normalizedHueInt,
+                    nextHue: controller.nextAutoHueInt,
+                    secondsRemaining: controller.autoHueSecondsRemaining,
+                    intervalSeconds: BulbController.autoHueIntervalSeconds,
+                    progress: controller.autoHueProgress,
+                    accentColor: controller.swiftAccentColor,
+                    action: {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            controller.toggleAutoHue()
+                        }
+                    }
+                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

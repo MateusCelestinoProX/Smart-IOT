@@ -119,15 +119,18 @@ def cmd_white(brightness_pct: float, temp_pct: float) -> dict[str, Any]:
     return {"ok": "Error" not in res, "result": res}
 
 
-def cmd_hsv(h_deg: float, s_pct: float, v_pct: float) -> dict[str, Any]:
+def cmd_hsv(h_deg: float, s_pct: float, v_pct: float, power_on: bool = False) -> dict[str, Any]:
     cfg = load_config()
     bulb = make_bulb(cfg)
     h = max(0, min(360, int(round(h_deg)))) % 360
     s = max(0, min(1000, int(round((s_pct / 100.0) * 1000))))
     v = max(10, min(1000, int(round((v_pct / 100.0) * 1000))))
     hsv_hex = f"{h:04x}{s:04x}{v:04x}"
-    res = bulb.set_multiple_values({"21": "colour", "24": hsv_hex})
-    return {"ok": "Error" not in res, "hsv": hsv_hex, "result": res}
+    payload: dict[str, Any] = {"21": "colour", "24": hsv_hex}
+    if power_on:
+        payload["20"] = True
+    res = bulb.set_multiple_values(payload)
+    return {"ok": "Error" not in res, "hsv": hsv_hex, "hue": h, "result": res}
 
 
 def cmd_colour(r: int, g: int, b: int, brightness_pct: float | None = None) -> dict[str, Any]:
@@ -166,7 +169,8 @@ def main() -> int:
         elif cmd == "white":
             out = cmd_white(float(sys.argv[2]), float(sys.argv[3]))
         elif cmd == "hsv":
-            out = cmd_hsv(float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]))
+            ensure_on = len(sys.argv) > 5 and sys.argv[5].lower() in ("1", "true", "on", "yes")
+            out = cmd_hsv(float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), ensure_on)
         elif cmd == "colour":
             bp = float(sys.argv[5]) if len(sys.argv) > 5 else None
             out = cmd_colour(int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), bp)

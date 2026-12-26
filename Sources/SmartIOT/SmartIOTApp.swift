@@ -164,21 +164,39 @@ private struct MenuBarPopoverView: View {
                 }
 
                 BinauralGlassPanel(cornerRadius: 18, padding: 12, accentGlow: controller.swiftAccentColor) {
-                    BinauralSlider(
-                        title: "BRILHO",
-                        valueText: "\(Int(round(controller.brightness)))%",
-                        value: $controller.brightness,
-                        range: 1...100,
-                        gradient: LinearGradient(
-                            colors: [.white.opacity(0.15), controller.swiftAccentColor],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        onEditingChanged: { editing in
-                            if !editing { controller.commitCurrentState() }
-                            else { controller.scheduleDebouncedCommit() }
-                        }
-                    )
+                    VStack(spacing: 10) {
+                        BinauralSlider(
+                            title: "BRILHO",
+                            valueText: "\(Int(round(controller.brightness)))%",
+                            value: $controller.brightness,
+                            range: 1...100,
+                            gradient: LinearGradient(
+                                colors: [.white.opacity(0.15), controller.swiftAccentColor],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            onEditingChanged: { editing in
+                                if !editing { controller.commitCurrentState() }
+                                else { controller.scheduleDebouncedCommit() }
+                            }
+                        )
+
+                        AutoHueToggleButton(
+                            isActive: controller.isAutoHueActive,
+                            currentHue: controller.normalizedHueInt,
+                            nextHue: controller.nextAutoHueInt,
+                            secondsRemaining: controller.autoHueSecondsRemaining,
+                            intervalSeconds: BulbController.autoHueIntervalSeconds,
+                            progress: controller.autoHueProgress,
+                            accentColor: controller.swiftAccentColor,
+                            compact: true,
+                            action: {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                    controller.toggleAutoHue()
+                                }
+                            }
+                        )
+                    }
                 }
 
                 BinauralGlassPanel(cornerRadius: 18, padding: 12, accentGlow: .clear) {
