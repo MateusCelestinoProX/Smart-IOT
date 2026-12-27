@@ -181,21 +181,7 @@ private struct MenuBarPopoverView: View {
                             }
                         )
 
-                        AutoHueToggleButton(
-                            isActive: controller.isAutoHueActive,
-                            currentHue: controller.normalizedHueInt,
-                            nextHue: controller.nextAutoHueInt,
-                            secondsRemaining: controller.autoHueSecondsRemaining,
-                            intervalSeconds: BulbController.autoHueIntervalSeconds,
-                            progress: controller.autoHueProgress,
-                            accentColor: controller.swiftAccentColor,
-                            compact: true,
-                            action: {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                                    controller.toggleAutoHue()
-                                }
-                            }
-                        )
+                        autoHueOrModeRow
                     }
                 }
 
@@ -296,5 +282,47 @@ private struct MenuBarPopoverView: View {
             .padding(14)
         }
         .frame(width: 300)
+    }
+
+    @ViewBuilder
+    private var autoHueOrModeRow: some View {
+        if controller.mode == .colour {
+            AutoHueToggleButton(
+                isActive: controller.isAutoHueActive,
+                currentHue: controller.normalizedHueInt,
+                nextHue: controller.nextAutoHueInt,
+                secondsRemaining: controller.autoHueSecondsRemaining,
+                intervalSeconds: BulbController.autoHueIntervalSeconds,
+                progress: controller.autoHueProgress,
+                accentColor: controller.swiftAccentColor,
+                compact: true,
+                action: {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                        controller.toggleAutoHue()
+                    }
+                }
+            )
+        } else {
+            let kelvin = Int(round(2700 + (controller.kelvinPct / 100.0) * 3800))
+            let iconName = controller.mode == .white ? "sun.max.fill" : "sparkles"
+            let label = controller.mode == .white ? "Modo Branco · \(kelvin)K" : "Modo Cenas"
+            HStack(spacing: 6) {
+                Image(systemName: iconName)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.78))
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.06))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
     }
 }

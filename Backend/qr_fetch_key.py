@@ -18,8 +18,8 @@ from tuya_sharing import LoginControl, Manager, SharingTokenListener
 CLIENT_ID = "HA_3y9q4ak7g4ephrvke"
 SCHEMA = "haauthorize"
 USER_CODE = "Bad5C4w"
-TARGET_ID = "eb319ab41dba9fc4a39b00"
-CONFIG_PATH = Path.home() / "Library" / "Application Support" / "ElginAurora" / "config.json"
+TARGET_ID = "ebbcd9e6215c539a4ddsee"
+CONFIG_PATH = Path.home() / "Library" / "Application Support" / "SmartIOT" / "config.json"
 QR_PATH = Path("/Users/mcp/.gemini/antigravity/brain/b8e38657-b775-4c45-9cba-4116fa13b946/scratch/tuya_qr.png")
 
 

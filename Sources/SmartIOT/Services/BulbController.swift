@@ -111,7 +111,7 @@ struct BulbProfile: Codable, Identifiable, Equatable {
 @Observable
 final class BulbController {
     var deviceName = "Lamp"
-    var deviceID = "eb319ab41dba9fc4a39b00"
+    var deviceID = "ebbcd9e6215c539a4ddsee"
     var macAddress = "bc:35:1e:a2:83:8e"
     var localIP = ""
     var localKey = ""
@@ -152,39 +152,134 @@ final class BulbController {
     private var autoHueNextTickDate: Date?
     private var autoHueActivity: NSObjectProtocol?
     private var modeGeneration = 0
+    private var stateGeneration = 0
     private var pendingBridgeCommand: PendingBridgeCommand?
-    private let processRegistry = ProcessRegistry()
+    private let bridgeDaemon = BridgeDaemon()
     private static let lastShaderDefaultsKey = "SmartIOT.lastShaderID"
 
-    private final class ProcessRegistry: @unchecked Sendable {
-        private let lock = NSLock()
-        private var processes: [ObjectIdentifier: Process] = [:]
+    private final class BridgeDaemon: @unchecked Sendable {
+        private let queue = DispatchQueue(label: "com.smartiot.bridge-daemon", qos: .userInitiated)
+        private let stateLock = NSLock()
+        private var process: Process?
+        private var stdinHandle: FileHandle?
+        private var stdoutHandle: FileHandle?
+        private var readBuffer = Data() // accessed strictly on `queue`
 
-        func insert(_ proc: Process) {
-            lock.lock()
-            processes[ObjectIdentifier(proc)] = proc
-            lock.unlock()
+        func send(python: String, script: String, args: [String], timeout: TimeInterval) async -> Data? {
+            await withCheckedContinuation { continuation in
+                queue.async { [weak self] in
+                    guard let self else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let result = self.sendSync(python: python, script: script, args: args, timeout: timeout)
+                    continuation.resume(returning: result)
+                }
+            }
         }
 
-        func remove(_ proc: Process) {
-            lock.lock()
-            processes.removeValue(forKey: ObjectIdentifier(proc))
-            lock.unlock()
-        }
+        func shutdown() {
+            stateLock.lock()
+            let proc = process
+            let inHandle = stdinHandle
+            process = nil
+            stdinHandle = nil
+            stdoutHandle = nil
+            stateLock.unlock()
 
-        func terminateAll() {
-            lock.lock()
-            let all = Array(processes.values)
-            processes.removeAll()
-            lock.unlock()
-            for proc in all where proc.isRunning {
+            try? inHandle?.close()
+            if let proc, proc.isRunning {
                 proc.terminate()
+            }
+        }
+
+        private func ensureRunning(python: String, script: String) -> (FileHandle, FileHandle)? {
+            stateLock.lock()
+            if let proc = process, proc.isRunning, let inH = stdinHandle, let outH = stdoutHandle {
+                stateLock.unlock()
+                return (inH, outH)
+            }
+            stateLock.unlock()
+
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: python)
+            proc.arguments = [script, "serve"]
+
+            let inPipe = Pipe()
+            let outPipe = Pipe()
+            proc.standardInput = inPipe
+            proc.standardOutput = outPipe
+            proc.standardError = FileHandle.nullDevice
+
+            do {
+                try proc.run()
+            } catch {
+                return nil
+            }
+
+            let inH = inPipe.fileHandleForWriting
+            let outH = outPipe.fileHandleForReading
+
+            readBuffer.removeAll(keepingCapacity: false)
+            stateLock.lock()
+            process = proc
+            stdinHandle = inH
+            stdoutHandle = outH
+            stateLock.unlock()
+            return (inH, outH)
+        }
+
+        private func sendSync(python: String, script: String, args: [String], timeout: TimeInterval) -> Data? {
+            guard let (inH, outH) = ensureRunning(python: python, script: script) else {
+                return nil
+            }
+            guard let json = try? JSONSerialization.data(withJSONObject: ["args": args]) else {
+                return nil
+            }
+            var payload = json
+            payload.append(0x0A)
+
+            stateLock.lock()
+            let activeProc = process
+            stateLock.unlock()
+
+            let timeoutItem = DispatchWorkItem {
+                if let activeProc, activeProc.isRunning {
+                    activeProc.terminate()
+                }
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
+            defer { timeoutItem.cancel() }
+
+            do {
+                try inH.write(contentsOf: payload)
+            } catch {
+                shutdown()
+                return nil
+            }
+
+            while true {
+                if let nlIndex = readBuffer.firstIndex(of: 0x0A) {
+                    let line = readBuffer.subdata(in: readBuffer.startIndex..<nlIndex)
+                    readBuffer.removeSubrange(readBuffer.startIndex...nlIndex)
+                    return line
+                }
+                let chunk = outH.availableData
+                if chunk.isEmpty {
+                    shutdown()
+                    return nil
+                }
+                readBuffer.append(chunk)
             }
         }
     }
     private var profilesURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport.appendingPathComponent("SmartIOT/profiles.json")
+    }
+    private var configURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport.appendingPathComponent("SmartIOT/config.json")
     }
 
     let presets: [AuroraPreset] = [
@@ -337,6 +432,7 @@ final class BulbController {
     func togglePower() {
         isPoweredOn.toggle()
         modeGeneration += 1
+        stateGeneration += 1
         if !isPoweredOn {
             if isAutoHueActive {
                 stopAutoHue(updateStatus: false)
@@ -352,6 +448,7 @@ final class BulbController {
         let previousMode = mode
         mode = newMode
         modeGeneration += 1
+        stateGeneration += 1
         if newMode != .colour && isAutoHueActive {
             stopAutoHue(updateStatus: false)
         }
@@ -387,6 +484,7 @@ final class BulbController {
         let wasOff = !isPoweredOn
         mode = .colour
         modeGeneration += 1
+        stateGeneration += 1
         let generation = modeGeneration
         hue = Double(normalizedHueInt)
         isPoweredOn = true
@@ -490,6 +588,7 @@ final class BulbController {
         if preset.mode != mode {
             modeGeneration += 1
         }
+        stateGeneration += 1
         let wasOff = !isPoweredOn
         mode = preset.mode
         hue = preset.hue
@@ -562,6 +661,7 @@ final class BulbController {
         if targetMode != mode {
             modeGeneration += 1
         }
+        stateGeneration += 1
         let wasOff = !isPoweredOn
         mode = targetMode
         hue = profile.hue
@@ -618,6 +718,7 @@ final class BulbController {
     }
 
     func commitCurrentState(ensurePowerOn: Bool = false) {
+        stateGeneration += 1
         guard isConnectedLAN || (!localIP.isEmpty && !localKey.isEmpty) else {
             return
         }
@@ -705,9 +806,16 @@ final class BulbController {
     }
 
     func loadConfigAndSync() async {
-        if let data = await runBridge(args: ["config_get"]),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let cfg = json["config"] as? [String: Any] {
+        if let data = try? Data(contentsOf: configURL),
+           let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            deviceID = (cfg["device_id"] as? String) ?? deviceID
+            macAddress = (cfg["mac"] as? String) ?? macAddress
+            localIP = (cfg["ip"] as? String) ?? ""
+            localKey = (cfg["local_key"] as? String) ?? ""
+            if let ver = cfg["version"] { protocolVersion = "\(ver)" }
+        } else if let data = await runBridge(args: ["config_get"]),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let cfg = json["config"] as? [String: Any] {
             deviceID = (cfg["device_id"] as? String) ?? deviceID
             macAddress = (cfg["mac"] as? String) ?? macAddress
             localIP = (cfg["ip"] as? String) ?? ""
@@ -753,12 +861,13 @@ final class BulbController {
             isConnectedLAN = false
             return
         }
-        let genBefore = modeGeneration
+        let modeGenBefore = modeGeneration
+        let stateGenBefore = stateGeneration
         if let data = await runBridge(args: ["status"]),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            (json["ok"] as? Bool) == true {
             isConnectedLAN = true
-            guard genBefore == modeGeneration else { return }
+            guard modeGenBefore == modeGeneration, stateGenBefore == stateGeneration else { return }
             applyStateSnapshot(from: json)
             if isAutoHueActive && (!isPoweredOn || mode != .colour) {
                 stopAutoHue(updateStatus: false)
@@ -837,9 +946,20 @@ final class BulbController {
                             }
                         } else if self.isAutoHueActive && self.mode == .colour && nextCmd.args.first == "hsv" {
                             self.statusMessage = self.autoHueStatusText(hue: self.normalizedHueInt)
+                        } else if !self.isPoweredOn {
+                            self.statusMessage = "Desligada"
+                        } else if self.mode == .white {
+                            self.statusMessage = self.whiteStatusText()
+                        } else if !self.localIP.isEmpty {
+                            self.statusMessage = "LAN Local · \(self.localIP)"
                         }
                     } else if let err = json["error"] as? String, nextCmd.generation == self.modeGeneration {
                         self.statusMessage = err
+                    }
+                } else {
+                    self.isConnectedLAN = false
+                    if nextCmd.generation == self.modeGeneration {
+                        self.statusMessage = "Sem resposta da lâmpada · Reconectando..."
                     }
                 }
             }
@@ -859,7 +979,7 @@ final class BulbController {
         isAutoHueActive = false
         endAutoHueActivityAssertion()
         pendingBridgeCommand = nil
-        processRegistry.terminateAll()
+        bridgeDaemon.shutdown()
     }
 
     private func runBridge(args: [String]) async -> Data? {
@@ -868,37 +988,17 @@ final class BulbController {
               FileManager.default.fileExists(atPath: paths.script)
         else { return nil }
 
-        let registry = self.processRegistry
-        let timeoutSeconds: TimeInterval = (args.first == "scan") ? 15.0 : 8.0
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: paths.python)
-                proc.arguments = [paths.script] + args
-                let pipe = Pipe()
-                proc.standardOutput = pipe
-                proc.standardError = pipe
-                registry.insert(proc)
-                let timeoutItem = DispatchWorkItem {
-                    if proc.isRunning {
-                        proc.terminate()
-                    }
-                }
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutItem)
-                defer {
-                    timeoutItem.cancel()
-                    registry.remove(proc)
-                }
-                do {
-                    try proc.run()
-                    proc.waitUntilExit()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    continuation.resume(returning: data)
-                } catch {
-                    continuation.resume(returning: nil)
-                }
-            }
+        let timeoutSeconds: TimeInterval = switch args.first {
+        case "scan": 25.0
+        case "status": 20.0
+        default: 18.0
         }
+        return await bridgeDaemon.send(
+            python: paths.python,
+            script: paths.script,
+            args: args,
+            timeout: timeoutSeconds
+        )
     }
 
     private func resolveBackendPaths() -> (python: String, script: String) {

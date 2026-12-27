@@ -44,11 +44,42 @@ def save_config(cfg: dict[str, Any]) -> None:
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
 
-def make_bulb(cfg: dict[str, Any]) -> tinytuya.BulbDevice:
+_PERSISTENT_BULB: tinytuya.BulbDevice | None = None
+_PERSISTENT_CFG_KEY: tuple[Any, ...] | None = None
+
+
+def _cfg_key(cfg: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        cfg.get("device_id", ""),
+        cfg.get("ip", ""),
+        cfg.get("local_key", ""),
+        float(cfg.get("version", 3.4)),
+    )
+
+
+def close_persistent_bulb() -> None:
+    global _PERSISTENT_BULB, _PERSISTENT_CFG_KEY
+    if _PERSISTENT_BULB is not None:
+        try:
+            _PERSISTENT_BULB.close()
+        except Exception:
+            pass
+    _PERSISTENT_BULB = None
+    _PERSISTENT_CFG_KEY = None
+
+
+def make_bulb(cfg: dict[str, Any], persistent: bool = False) -> tinytuya.BulbDevice:
+    global _PERSISTENT_BULB, _PERSISTENT_CFG_KEY
     if not cfg.get("ip"):
         raise RuntimeError("IP local não configurado. Clique em 'Escanear LAN'.")
     if not cfg.get("local_key"):
         raise RuntimeError("Local Key não configurada. Insira a chave Tuya na aba LAN.")
+
+    if persistent:
+        key = _cfg_key(cfg)
+        if _PERSISTENT_BULB is not None and _PERSISTENT_CFG_KEY == key:
+            return _PERSISTENT_BULB
+        close_persistent_bulb()
 
     bulb = tinytuya.BulbDevice(
         dev_id=cfg["device_id"],
@@ -56,9 +87,35 @@ def make_bulb(cfg: dict[str, Any]) -> tinytuya.BulbDevice:
         local_key=cfg["local_key"],
         version=float(cfg.get("version", 3.4)),
     )
-    bulb.set_socketTimeout(3.0)
-    bulb.set_socketRetryLimit(2)
+    bulb.set_socketNODELAY(True)
+    bulb.set_socketTimeout(3.5)
+    bulb.set_socketRetryLimit(2 if persistent else 1)
+    if persistent:
+        bulb.set_socketPersistent(True)
+        _PERSISTENT_BULB = bulb
+        _PERSISTENT_CFG_KEY = _cfg_key(cfg)
     return bulb
+
+
+def _call_with_bulb(persistent: bool, fn: Any) -> dict[str, Any]:
+    cfg = load_config()
+    if not persistent:
+        return fn(make_bulb(cfg, persistent=False))
+    had_existing = _PERSISTENT_BULB is not None
+    try:
+        out = fn(make_bulb(cfg, persistent=True))
+        if isinstance(out, dict) and out.get("ok"):
+            return out
+    except Exception:
+        if not had_existing:
+            close_persistent_bulb()
+            raise
+    if not had_existing:
+        close_persistent_bulb()
+        return out
+    # Previously-open socket may have gone stale (bulb dropped idle TCP / sleep-wake).
+    close_persistent_bulb()
+    return fn(make_bulb(cfg, persistent=True))
 
 
 def cmd_scan() -> dict[str, Any]:
@@ -84,52 +141,59 @@ def cmd_scan() -> dict[str, Any]:
     return {"ok": True, "found": False, "config": cfg, "all": matched}
 
 
-def cmd_status() -> dict[str, Any]:
-    cfg = load_config()
-    bulb = make_bulb(cfg)
-    raw = bulb.status()
-    if "Error" in raw:
-        return {"ok": False, "error": raw.get("Error"), "raw": raw}
-    dps = raw.get("dps", {})
-    return {
-        "ok": True,
-        "dps": dps,
-        "power": bool(dps.get("20", dps.get("1", True))),
-        "mode": dps.get("21", "white"),
-        "brightness": int(dps.get("22", 1000)),
-        "colour_temp": int(dps.get("23", 500)),
-        "colour_data": dps.get("24", ""),
-    }
+def cmd_status(persistent: bool = False) -> dict[str, Any]:
+    def _run(bulb: tinytuya.BulbDevice) -> dict[str, Any]:
+        raw: dict[str, Any] = {}
+        dps: dict[str, Any] = {}
+        for _ in range(3):
+            raw = bulb.status()
+            if "Error" in raw:
+                return {"ok": False, "error": raw.get("Error"), "raw": raw}
+            dps = raw.get("dps", {}) if isinstance(raw, dict) else {}
+            if ("20" in dps or "1" in dps) and "21" in dps:
+                break
+        if ("20" not in dps and "1" not in dps) or "21" not in dps:
+            return {"ok": False, "error": "Status incompleto da lâmpada", "raw": raw}
+        return {
+            "ok": True,
+            "dps": dps,
+            "power": bool(dps.get("20", dps.get("1", True))),
+            "mode": dps.get("21", "white"),
+            "brightness": int(dps.get("22", 1000)),
+            "colour_temp": int(dps.get("23", 500)),
+            "colour_data": dps.get("24", ""),
+        }
+    return _call_with_bulb(persistent, _run)
 
 
-def cmd_power(state: str) -> dict[str, Any]:
-    cfg = load_config()
-    bulb = make_bulb(cfg)
+def cmd_power(state: str, persistent: bool = False) -> dict[str, Any]:
     on = state.lower() in ("1", "true", "on", "yes")
-    res = bulb.turn_on() if on else bulb.turn_off()
-    return {"ok": "Error" not in res, "result": res}
+    def _run(bulb: tinytuya.BulbDevice) -> dict[str, Any]:
+        res = bulb.turn_on() if on else bulb.turn_off()
+        return {"ok": "Error" not in res, "result": res}
+    return _call_with_bulb(persistent, _run)
 
 
-def cmd_white(brightness_pct: float, temp_pct: float) -> dict[str, Any]:
-    cfg = load_config()
-    bulb = make_bulb(cfg)
+def cmd_white(brightness_pct: float, temp_pct: float, persistent: bool = False) -> dict[str, Any]:
     b = max(1, min(100, int(round(brightness_pct))))
     t = max(0, min(100, int(round(temp_pct))))
     b_dps = max(10, min(1000, b * 10))
     t_dps = max(0, min(1000, t * 10))
-    res = bulb.set_multiple_values({
-        "20": True,
-        "21": "white",
-        "22": b_dps,
-        "23": t_dps,
-    })
-    return {
-        "ok": "Error" not in res,
-        "mode": "white",
-        "brightness": b_dps,
-        "colour_temp": t_dps,
-        "result": res,
-    }
+    def _run(bulb: tinytuya.BulbDevice) -> dict[str, Any]:
+        res = bulb.set_multiple_values({
+            "20": True,
+            "21": "white",
+            "22": b_dps,
+            "23": t_dps,
+        })
+        return {
+            "ok": "Error" not in res,
+            "mode": "white",
+            "brightness": b_dps,
+            "colour_temp": t_dps,
+            "result": res,
+        }
+    return _call_with_bulb(persistent, _run)
 
 
 def cmd_hsv(
@@ -138,48 +202,117 @@ def cmd_hsv(
     v_pct: float,
     power_on: bool = False,
     guard_colour: bool = False,
+    persistent: bool = False,
 ) -> dict[str, Any]:
-    cfg = load_config()
-    bulb = make_bulb(cfg)
-    if guard_colour:
-        raw = bulb.status()
-        if "Error" in raw:
-            return {"ok": False, "error": raw.get("Error"), "raw": raw}
-        dps = raw.get("dps", {})
-        is_on = bool(dps.get("20", dps.get("1", False)))
-        current_mode = str(dps.get("21", ""))
-        if not is_on or current_mode != "colour":
-            return {
-                "ok": True,
-                "skipped": True,
-                "reason": "powered_off" if not is_on else "mode_changed",
-                "power": is_on,
-                "mode": current_mode,
-                "brightness": int(dps.get("22", 1000)),
-                "colour_temp": int(dps.get("23", 0)),
-                "colour_data": dps.get("24", ""),
-            }
     h = max(0, min(360, int(round(h_deg)))) % 360
     s = max(0, min(1000, int(round((s_pct / 100.0) * 1000))))
     v = max(10, min(1000, int(round((v_pct / 100.0) * 1000))))
     hsv_hex = f"{h:04x}{s:04x}{v:04x}"
-    payload: dict[str, Any] = {"21": "colour", "24": hsv_hex}
-    if power_on:
-        payload["20"] = True
-    res = bulb.set_multiple_values(payload)
-    return {"ok": "Error" not in res, "hsv": hsv_hex, "hue": h, "result": res}
+
+    def _run(bulb: tinytuya.BulbDevice) -> dict[str, Any]:
+        if guard_colour:
+            raw: dict[str, Any] = {}
+            dps: dict[str, Any] = {}
+            for _ in range(3):
+                raw = bulb.status()
+                if "Error" in raw:
+                    return {"ok": False, "error": raw.get("Error"), "raw": raw}
+                dps = raw.get("dps", {}) if isinstance(raw, dict) else {}
+                # On a persistent socket, Tuya can emit a partial async push frame
+                # containing only the changed DP (e.g. {"24": "..."}). Re-query until
+                # power (20/1) and mode (21) are actually present.
+                if ("20" in dps or "1" in dps) and "21" in dps:
+                    break
+            has_power = ("20" in dps) or ("1" in dps)
+            has_mode = "21" in dps
+            if not has_power or not has_mode:
+                return {"ok": False, "error": "Status incompleto da lâmpada", "raw": raw}
+            is_on = bool(dps.get("20", dps.get("1", False)))
+            current_mode = str(dps.get("21", ""))
+            if not is_on or current_mode != "colour":
+                return {
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "powered_off" if not is_on else "mode_changed",
+                    "power": is_on,
+                    "mode": current_mode,
+                    "brightness": int(dps.get("22", 1000)),
+                    "colour_temp": int(dps.get("23", 0)),
+                    "colour_data": dps.get("24", ""),
+                }
+        payload: dict[str, Any] = {"21": "colour", "24": hsv_hex}
+        if power_on:
+            payload["20"] = True
+        res = bulb.set_multiple_values(payload)
+        return {"ok": "Error" not in res, "hsv": hsv_hex, "hue": h, "result": res}
+
+    return _call_with_bulb(persistent, _run)
 
 
-def cmd_colour(r: int, g: int, b: int, brightness_pct: float | None = None) -> dict[str, Any]:
-    cfg = load_config()
-    bulb = make_bulb(cfg)
+def cmd_colour(r: int, g: int, b: int, brightness_pct: float | None = None, persistent: bool = False) -> dict[str, Any]:
     if brightness_pct is not None:
         scale = max(0.05, min(1.0, brightness_pct / 100.0))
         r = max(0, min(255, int(round(r * scale))))
         g = max(0, min(255, int(round(g * scale))))
         b = max(0, min(255, int(round(b * scale))))
-    res = bulb.set_colour(r, g, b)
-    return {"ok": "Error" not in res, "result": res}
+    def _run(bulb: tinytuya.BulbDevice) -> dict[str, Any]:
+        res = bulb.set_colour(r, g, b)
+        return {"ok": "Error" not in res, "result": res}
+    return _call_with_bulb(persistent, _run)
+
+
+def dispatch(argv: list[str], persistent: bool = False) -> dict[str, Any]:
+    if not argv:
+        return {"ok": False, "error": "Comando vazio"}
+    cmd = argv[0]
+    if cmd == "config_get":
+        return {"ok": True, "config": load_config()}
+    if cmd == "config_set":
+        payload = json.loads(argv[1])
+        cfg = load_config()
+        cfg.update(payload)
+        save_config(cfg)
+        close_persistent_bulb()
+        return {"ok": True, "config": cfg}
+    if cmd == "scan":
+        close_persistent_bulb()
+        return cmd_scan()
+    if cmd == "status":
+        return cmd_status(persistent=persistent)
+    if cmd == "power":
+        return cmd_power(argv[1], persistent=persistent)
+    if cmd == "white":
+        return cmd_white(float(argv[1]), float(argv[2]), persistent=persistent)
+    if cmd == "hsv":
+        extra = [a.lower() for a in argv[4:]]
+        guard_colour = "--if-colour" in extra or "if_colour" in extra
+        ensure_on = any(a in ("1", "true", "on", "yes") for a in extra if a not in ("--if-colour", "if_colour"))
+        return cmd_hsv(float(argv[1]), float(argv[2]), float(argv[3]), ensure_on, guard_colour, persistent=persistent)
+    if cmd == "colour":
+        bp = float(argv[4]) if len(argv) > 4 else None
+        return cmd_colour(int(argv[1]), int(argv[2]), int(argv[3]), bp, persistent=persistent)
+    return {"ok": False, "error": f"Comando desconhecido: {cmd}"}
+
+
+def serve_loop() -> int:
+    real_stdout = sys.stdout
+    try:
+        for line in sys.stdin:
+            raw = line.strip()
+            if not raw:
+                continue
+            try:
+                req = json.loads(raw)
+                args = [str(a) for a in req.get("args", [])]
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    out = dispatch(args, persistent=True)
+            except Exception as exc:
+                out = {"ok": False, "error": str(exc)}
+            real_stdout.write(json.dumps(out) + "\n")
+            real_stdout.flush()
+    finally:
+        close_persistent_bulb()
+    return 0
 
 
 def main() -> int:
@@ -187,34 +320,11 @@ def main() -> int:
         print(json.dumps({"ok": False, "error": "Uso: bulb_bridge.py <cmd> ..."}))
         return 1
 
-    cmd = sys.argv[1]
+    if sys.argv[1] == "serve":
+        return serve_loop()
+
     try:
-        if cmd == "config_get":
-            out = {"ok": True, "config": load_config()}
-        elif cmd == "config_set":
-            payload = json.loads(sys.argv[2])
-            cfg = load_config()
-            cfg.update(payload)
-            save_config(cfg)
-            out = {"ok": True, "config": cfg}
-        elif cmd == "scan":
-            out = cmd_scan()
-        elif cmd == "status":
-            out = cmd_status()
-        elif cmd == "power":
-            out = cmd_power(sys.argv[2])
-        elif cmd == "white":
-            out = cmd_white(float(sys.argv[2]), float(sys.argv[3]))
-        elif cmd == "hsv":
-            extra = [a.lower() for a in sys.argv[5:]]
-            guard_colour = "--if-colour" in extra or "if_colour" in extra
-            ensure_on = any(a in ("1", "true", "on", "yes") for a in extra if a not in ("--if-colour", "if_colour"))
-            out = cmd_hsv(float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), ensure_on, guard_colour)
-        elif cmd == "colour":
-            bp = float(sys.argv[5]) if len(sys.argv) > 5 else None
-            out = cmd_colour(int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), bp)
-        else:
-            out = {"ok": False, "error": f"Comando desconhecido: {cmd}"}
+        out = dispatch(sys.argv[1:], persistent=False)
     except Exception as exc:
         out = {"ok": False, "error": str(exc)}
 
