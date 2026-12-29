@@ -374,6 +374,54 @@ struct WhiteTemperatureArc: View {
     }
 }
 
+struct KeyboardFocusRingModifier: ViewModifier {
+    var isFocused: Bool
+    var accentColor: Color = .white
+    var cornerRadius: CGFloat = 14
+    var isCircle: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if isFocused {
+                    if isCircle {
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.90), lineWidth: 2.2)
+                            .padding(-3)
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.90), lineWidth: 2.0)
+                            .padding(-2)
+                    }
+                }
+            }
+            .shadow(
+                color: isFocused ? accentColor.opacity(0.45) : .clear,
+                radius: 10,
+                x: 0,
+                y: 0
+            )
+            .shadow(
+                color: isFocused ? Color.black.opacity(0.35) : .clear,
+                radius: 6,
+                x: 0,
+                y: 3
+            )
+            .animation(.easeOut(duration: 0.12), value: isFocused)
+    }
+}
+
+extension View {
+    func keyboardFocusRing(isFocused: Bool, accentColor: Color = .white, cornerRadius: CGFloat = 14, isCircle: Bool = false) -> some View {
+        modifier(KeyboardFocusRingModifier(
+            isFocused: isFocused,
+            accentColor: accentColor,
+            cornerRadius: cornerRadius,
+            isCircle: isCircle
+        ))
+    }
+}
+
 struct AutoHueToggleButton: View {
     let isActive: Bool
     let currentHue: Int

@@ -2,11 +2,21 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var controller: BulbController
+    @State private var nav = SmartKeyboardNav()
+    @FocusState private var focusedField: String?
     @State private var shaderSearch = ""
     @State private var selectedCategory: ShaderCategory = .all
     @State private var newProfileName = ""
     @State private var editingProfile: BulbProfile?
     @State private var editingName = ""
+
+    private var currentSheetKey: String? {
+        if controller.showShaderGallery { return "shaders" }
+        if controller.showSaveProfile { return "save" }
+        if controller.showProfileManager { return "profiles" }
+        if controller.showLANSettings { return "lan" }
+        return nil
+    }
 
     var body: some View {
         ZStack {
@@ -24,6 +34,12 @@ struct ContentView: View {
                 modeSegmentedBar
                 mainControlCard
                 footerBar
+                if nav.isActive {
+                    Text(nav.footerHintText(for: controller))
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .transition(.opacity)
+                }
             }
             .padding(20)
         }
@@ -40,6 +56,70 @@ struct ContentView: View {
         .sheet(isPresented: $controller.showProfileManager) {
             profileManagerSheet
         }
+        .onAppear {
+            nav.contextProvider = { buildNavContext() }
+            nav.startMonitoring()
+        }
+        .onDisappear {
+            nav.stopMonitoring()
+        }
+        .onChange(of: currentSheetKey) { _, sheet in
+            DispatchQueue.main.async {
+                nav.handleSheetChange(sheet: sheet, ctx: buildNavContext())
+            }
+        }
+        .onChange(of: focusedField) { _, field in
+            if let field {
+                nav.focusedId = field
+            }
+        }
+    }
+
+    private func buildNavContext() -> SmartNavContext {
+        SmartNavContext(
+            controller: controller,
+            selectedCategory: selectedCategory,
+            shaderSearch: shaderSearch,
+            filteredShaders: filteredShaders,
+            editingProfileID: editingProfile?.id,
+            setShaderSearch: { shaderSearch = $0 },
+            setShaderCategory: { selectedCategory = $0 },
+            focusField: { focusedField = $0 },
+            openSaveProfile: {
+                newProfileName = controller.suggestedProfileName()
+                controller.showSaveProfile = true
+            },
+            confirmSaveProfile: {
+                controller.saveCurrentAsProfile(customName: newProfileName)
+                focusedField = nil
+                controller.showSaveProfile = false
+            },
+            startEditProfile: { prof in
+                editingProfile = prof
+                editingName = prof.name
+            },
+            cancelEditProfile: {
+                editingProfile = nil
+                focusedField = nil
+            },
+            saveEditProfileName: { id in
+                controller.renameProfile(id: id, newName: editingName)
+                editingProfile = nil
+                focusedField = nil
+            },
+            updateEditProfileCurrent: { id in
+                controller.updateProfileWithCurrentState(id: id)
+                editingProfile = nil
+                focusedField = nil
+            },
+            deleteProfile: { id in
+                if editingProfile?.id == id {
+                    editingProfile = nil
+                }
+                controller.deleteProfile(id: id)
+            },
+            scrollTo: { _ in }
+        )
     }
 
     private var headerCard: some View {
@@ -80,6 +160,7 @@ struct ContentView: View {
                         )
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 1))
                         .shadow(color: controller.isPoweredOn ? controller.swiftAccentColor.opacity(0.5) : .clear, radius: 10)
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.headerPower), accentColor: controller.swiftAccentColor, isCircle: true)
                 }
                 .buttonStyle(.plain)
             }
@@ -108,6 +189,7 @@ struct ContentView: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(Color.white.opacity(selected ? 0.28 : 0.08), lineWidth: 1)
                         )
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.mode(item)), accentColor: controller.swiftAccentColor, cornerRadius: 14)
                 }
                 .buttonStyle(.plain)
             }
@@ -129,6 +211,7 @@ struct ContentView: View {
                         }
                     )
                     .frame(width: 204, height: 204)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.colourWheel), accentColor: controller.swiftAccentColor, isCircle: true)
                     .padding(.top, 2)
 
                     BinauralSlider(
@@ -152,6 +235,9 @@ struct ContentView: View {
                             else { controller.scheduleDebouncedCommit() }
                         }
                     )
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.colourSaturation), accentColor: controller.swiftAccentColor, cornerRadius: 10)
 
                     BinauralSlider(
                         title: "BRILHO",
@@ -168,6 +254,9 @@ struct ContentView: View {
                             else { controller.scheduleDebouncedCommit() }
                         }
                     )
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.colourBrightness), accentColor: controller.swiftAccentColor, cornerRadius: 10)
 
                     AutoHueToggleButton(
                         isActive: controller.isAutoHueActive,
@@ -183,6 +272,7 @@ struct ContentView: View {
                             }
                         }
                     )
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.colourAutoHue), accentColor: controller.swiftAccentColor, cornerRadius: 16)
 
                 case .white:
                     WhiteTemperatureArc(
@@ -191,6 +281,7 @@ struct ContentView: View {
                         onCommit: { controller.commitCurrentState() }
                     )
                     .frame(width: 210, height: 210)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.whiteKelvin), accentColor: controller.swiftAccentColor, isCircle: true)
                     .padding(.top, 2)
 
                     BinauralSlider(
@@ -208,10 +299,13 @@ struct ContentView: View {
                             else { controller.scheduleDebouncedCommit() }
                         }
                     )
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.whiteBrightness), accentColor: controller.swiftAccentColor, cornerRadius: 10)
 
                 case .scenes:
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        ForEach(controller.presets) { preset in
+                        ForEach(Array(controller.presets.enumerated()), id: \.element.id) { idx, preset in
                             Button {
                                 controller.applyPreset(preset)
                             } label: {
@@ -247,6 +341,7 @@ struct ContentView: View {
                                         .strokeBorder(Color.white.opacity(0.15), lineWidth: 1)
                                 )
                                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.scene(idx)), accentColor: controller.swiftAccentColor, cornerRadius: 16)
                             }
                             .buttonStyle(.plain)
                         }
@@ -270,6 +365,7 @@ struct ContentView: View {
                     .background(Color.white.opacity(0.10))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
                     .clipShape(Capsule())
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.footerShaders), accentColor: controller.swiftAccentColor, cornerRadius: 20)
             }
             .buttonStyle(.plain)
 
@@ -287,6 +383,7 @@ struct ContentView: View {
                     .background(controller.swiftAccentColor.opacity(0.32))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 1))
                     .clipShape(Capsule())
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.footerSave), accentColor: controller.swiftAccentColor, cornerRadius: 20)
             }
             .buttonStyle(.plain)
 
@@ -301,6 +398,7 @@ struct ContentView: View {
                     .background(Color.white.opacity(0.10))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
                     .clipShape(Capsule())
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.footerProfiles), accentColor: controller.swiftAccentColor, cornerRadius: 20)
             }
             .buttonStyle(.plain)
 
@@ -315,6 +413,7 @@ struct ContentView: View {
                     .background(Color.white.opacity(0.10))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
                     .clipShape(Capsule())
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.footerLAN), accentColor: controller.swiftAccentColor, cornerRadius: 20)
             }
             .buttonStyle(.plain)
         }
@@ -350,12 +449,15 @@ struct ContentView: View {
 
                     TextField("Nome do perfil", text: $newProfileName)
                         .textFieldStyle(.roundedBorder)
+                        .focused($focusedField, equals: SmartNavID.saveName)
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.saveName), accentColor: controller.swiftAccentColor, cornerRadius: 8)
 
                     HStack {
                         Button("Cancelar") {
                             controller.showSaveProfile = false
                         }
                         .buttonStyle(.bordered)
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.saveCancel), accentColor: controller.swiftAccentColor, cornerRadius: 8)
 
                         Spacer()
 
@@ -364,6 +466,7 @@ struct ContentView: View {
                             controller.showSaveProfile = false
                         }
                         .buttonStyle(.borderedProminent)
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.saveConfirm), accentColor: controller.swiftAccentColor, cornerRadius: 8)
                     }
                 }
             }
@@ -401,6 +504,7 @@ struct ContentView: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profilesClear), accentColor: controller.swiftAccentColor, cornerRadius: 8)
                         }
                         Button("Fechar") {
                             editingProfile = nil
@@ -408,6 +512,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profilesClose), accentColor: controller.swiftAccentColor, cornerRadius: 8)
                     }
                 }
 
@@ -427,10 +532,27 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                     }
                 } else {
-                    ScrollView {
-                        VStack(spacing: 10) {
-                            ForEach(controller.savedProfiles) { profile in
-                                profileRow(profile)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(spacing: 10) {
+                                ForEach(controller.savedProfiles) { profile in
+                                    profileRow(profile)
+                                        .id(SmartNavID.profilePlay(profile.id))
+                                }
+                            }
+                        }
+                        .onAppear {
+                            nav.profileScrollTo = { id in
+                                let rowKey: String
+                                let parts = id.split(separator: ".")
+                                if parts.count == 3 {
+                                    rowKey = "profile.play.\(parts[2])"
+                                } else {
+                                    rowKey = id
+                                }
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    proxy.scrollTo(rowKey, anchor: .center)
+                                }
                             }
                         }
                     }
@@ -476,6 +598,7 @@ struct ContentView: View {
                             .frame(width: 28, height: 28)
                             .background(Color.white.opacity(0.14))
                             .clipShape(Circle())
+                            .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profilePlay(profile.id)), accentColor: swatch, isCircle: true)
                     }
                     .buttonStyle(.plain)
                     .help("Aplicar perfil")
@@ -494,6 +617,7 @@ struct ContentView: View {
                             .frame(width: 28, height: 28)
                             .background(Color.white.opacity(0.14))
                             .clipShape(Circle())
+                            .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profileEdit(profile.id)), accentColor: swatch, isCircle: true)
                     }
                     .buttonStyle(.plain)
                     .help("Editar perfil")
@@ -510,6 +634,7 @@ struct ContentView: View {
                             .frame(width: 28, height: 28)
                             .background(Color.red.opacity(0.18))
                             .clipShape(Circle())
+                            .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profileDelete(profile.id)), accentColor: .red, isCircle: true)
                     }
                     .buttonStyle(.plain)
                     .help("Apagar perfil")
@@ -520,6 +645,8 @@ struct ContentView: View {
                         TextField("Novo nome", text: $editingName)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12))
+                            .focused($focusedField, equals: SmartNavID.profileEditField(profile.id))
+                            .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profileEditField(profile.id)), accentColor: swatch, cornerRadius: 8)
 
                         Button("Salvar Nome") {
                             controller.renameProfile(id: profile.id, newName: editingName)
@@ -527,6 +654,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profileSaveName(profile.id)), accentColor: swatch, cornerRadius: 8)
 
                         Button("Usar Cor Atual") {
                             controller.updateProfileWithCurrentState(id: profile.id)
@@ -534,6 +662,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.profileUseCurrent(profile.id)), accentColor: swatch, cornerRadius: 8)
                     }
                 }
             }
@@ -582,59 +711,85 @@ struct ContentView: View {
                         controller.showShaderGallery = false
                     }
                     .buttonStyle(.bordered)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.shaderClose), accentColor: controller.swiftAccentColor, cornerRadius: 8)
                 }
 
                 TextField("Buscar shader...", text: $shaderSearch)
                     .textFieldStyle(.roundedBorder)
+                    .focused($focusedField, equals: SmartNavID.shaderSearch)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.shaderSearch), accentColor: controller.swiftAccentColor, cornerRadius: 8)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(ShaderCategory.allCases) { cat in
-                            let active = selectedCategory == cat
-                            Button {
-                                selectedCategory = cat
-                            } label: {
-                                Text(cat.rawValue)
-                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(active ? .white : .white.opacity(0.7))
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    .background(active ? controller.swiftAccentColor.opacity(0.45) : Color.white.opacity(0.10))
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0.35 : 0.14), lineWidth: 1))
-                                    .clipShape(Capsule())
+                ScrollViewReader { catProxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(ShaderCategory.allCases) { cat in
+                                let active = selectedCategory == cat
+                                let catId = SmartNavID.shaderCategory(cat)
+                                Button {
+                                    selectedCategory = cat
+                                } label: {
+                                    Text(cat.rawValue)
+                                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(active ? .white : .white.opacity(0.7))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(active ? controller.swiftAccentColor.opacity(0.45) : Color.white.opacity(0.10))
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0.35 : 0.14), lineWidth: 1))
+                                        .clipShape(Capsule())
+                                        .keyboardFocusRing(isFocused: nav.isFocused(catId), accentColor: controller.swiftAccentColor, cornerRadius: 20)
+                                }
+                                .buttonStyle(.plain)
+                                .id(catId)
                             }
-                            .buttonStyle(.plain)
+                        }
+                    }
+                    .onChange(of: selectedCategory) { _, cat in
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            catProxy.scrollTo(SmartNavID.shaderCategory(cat), anchor: .center)
                         }
                     }
                 }
 
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        ForEach(filteredShaders) { shader in
-                            let isSelected = controller.selectedShader.id == shader.id
-                            Button {
-                                controller.selectShader(shader)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(shader.title)
-                                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    Text(shader.category.rawValue)
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.65))
-                                        .lineLimit(1)
+                ScrollViewReader { gridProxy in
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                            ForEach(filteredShaders) { shader in
+                                let isSelected = controller.selectedShader.id == shader.id
+                                let itemId = SmartNavID.shaderItem(shader.id)
+                                Button {
+                                    controller.selectShader(shader)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(shader.title)
+                                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text(shader.category.rawValue)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.white.opacity(0.65))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(isSelected ? controller.swiftAccentColor.opacity(0.35) : Color.black.opacity(0.32))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(isSelected ? 0.55 : 0.14), lineWidth: isSelected ? 1.5 : 1)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .keyboardFocusRing(isFocused: nav.isFocused(itemId), accentColor: controller.swiftAccentColor, cornerRadius: 12)
                                 }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(isSelected ? controller.swiftAccentColor.opacity(0.35) : Color.black.opacity(0.32))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(isSelected ? 0.55 : 0.14), lineWidth: isSelected ? 1.5 : 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .buttonStyle(.plain)
+                                .id(itemId)
                             }
-                            .buttonStyle(.plain)
+                        }
+                        .padding(2)
+                    }
+                    .onAppear {
+                        nav.shaderScrollTo = { id in
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                gridProxy.scrollTo(id, anchor: .center)
+                            }
                         }
                     }
                 }
@@ -653,10 +808,10 @@ struct ContentView: View {
                     .foregroundStyle(.white)
 
                 Group {
-                    labeledField("Device ID (Virtual ID)", text: $controller.deviceID)
-                    labeledField("IP Local na LAN", text: $controller.localIP)
-                    labeledField("Tuya Local Key", text: $controller.localKey)
-                    labeledField("Versão Protocolo (3.3 / 3.4 / 3.5)", text: $controller.protocolVersion)
+                    labeledField("Device ID (Virtual ID)", text: $controller.deviceID, focusId: SmartNavID.lanDeviceID)
+                    labeledField("IP Local na LAN", text: $controller.localIP, focusId: SmartNavID.lanIP)
+                    labeledField("Tuya Local Key", text: $controller.localKey, focusId: SmartNavID.lanLocalKey)
+                    labeledField("Versão Protocolo (3.3 / 3.4 / 3.5)", text: $controller.protocolVersion, focusId: SmartNavID.lanVersion)
                 }
 
                 HStack {
@@ -670,6 +825,7 @@ struct ContentView: View {
                         }
                     }
                     .buttonStyle(.bordered)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.lanScan), accentColor: controller.swiftAccentColor, cornerRadius: 8)
 
                     Spacer()
 
@@ -677,12 +833,14 @@ struct ContentView: View {
                         controller.showLANSettings = false
                     }
                     .buttonStyle(.bordered)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.lanClose), accentColor: controller.swiftAccentColor, cornerRadius: 8)
 
                     Button("Salvar & Conectar") {
                         controller.saveLANConfig()
                         controller.showLANSettings = false
                     }
                     .buttonStyle(.borderedProminent)
+                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.lanSave), accentColor: controller.swiftAccentColor, cornerRadius: 8)
                 }
                 .padding(.top, 6)
             }
@@ -691,7 +849,7 @@ struct ContentView: View {
         .frame(width: 400)
     }
 
-    private func labeledField(_ label: String, text: Binding<String>) -> some View {
+    private func labeledField(_ label: String, text: Binding<String>, focusId: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.system(size: 11, weight: .semibold))
@@ -699,6 +857,8 @@ struct ContentView: View {
             TextField("", text: text)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
+                .focused($focusedField, equals: focusId)
+                .keyboardFocusRing(isFocused: nav.isFocused(focusId), accentColor: controller.swiftAccentColor, cornerRadius: 8)
         }
     }
 }
