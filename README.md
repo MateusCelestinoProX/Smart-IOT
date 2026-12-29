@@ -23,7 +23,7 @@ Controlador nativo para **macOS** (SwiftUI + Metal + Glassmorphism) para lâmpad
   - Controle completo de **Cor** (`DPS 24` — `HHHHSSSSVVVV`), **Branco** (`2700K–6500K` + intensidade `1%–100%`), **Cenas** e **Perfis Salvos** com persistência local.
 - **Navegação por Teclado Estilo Binaural Pro (`Sources/SmartIOT/Services/KeyboardNavigation.swift`):**
   - Controle completo via `NSEvent.addLocalMonitorForEvents` em toda a janela principal e nas 4 sheets (`Shaders`, `Salvar Perfil`, `Perfis`, `LAN`):
-    - **`↑ ↓ ← →`**: navega por energia, modos (`Branco / Cor / Cenas` com troca imediata), roda `HSVColorWheel` (`±5°` Hue, `Shift` `±15°`), arco `WhiteTemperatureArc` (`±5%` Kelvin, `Shift` `±15%`), sliders (`±2%`, `Shift` `±10%`), `Auto Hue`, grade de cenas (2 col), rodapé e todas as sheets (incluindo grade 3 col de shaders com `ScrollViewReader` e linhas de perfis).
+    - **`↑ ↓ ← →`**: navega por energia, modos (`Branco / Cor / Cenas` com troca imediata), roda `HSVColorWheel` (`±5°` Hue, `Shift` `±15°`; ou **`±1°` hue-a-hue** em todas as setinhas após pressionar `Enter` no anel, `Shift` `±5°`), arco `WhiteTemperatureArc` (`±5%` Kelvin, `Shift` `±15%`), sliders (`±2%`, `Shift` `±10%`), `Auto Hue`, grade de cenas (2 col), rodapé e todas as sheets (incluindo grade 3 col de shaders com `ScrollViewReader` e linhas de perfis).
     - **`Tab` / `Shift + Tab`**: percurso linear completo na tela ou modal ativa.
     - **`Enter`**: alterna energia/Auto Hue, aplica cena/shader/perfil, confirma formulários/edição inline e abre sheets.
     - **`Esc`**: hierarquia segura (cancela edição inline → limpa busca de shaders → sai da busca → fecha sheet restaurando foco no botão de origem → volta para a barra de modos → limpa anel de foco).

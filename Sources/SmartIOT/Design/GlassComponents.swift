@@ -376,6 +376,7 @@ struct WhiteTemperatureArc: View {
 
 struct KeyboardFocusRingModifier: ViewModifier {
     var isFocused: Bool
+    var isEditing: Bool = false
     var accentColor: Color = .white
     var cornerRadius: CGFloat = 14
     var isCircle: Bool = false
@@ -383,38 +384,42 @@ struct KeyboardFocusRingModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                if isFocused {
+                if isFocused || isEditing {
+                    let ringColor = isEditing ? accentColor : Color.white.opacity(0.90)
+                    let width: CGFloat = isEditing ? 2.6 : (isCircle ? 2.2 : 2.0)
                     if isCircle {
                         Circle()
-                            .strokeBorder(Color.white.opacity(0.90), lineWidth: 2.2)
+                            .strokeBorder(ringColor, lineWidth: width)
                             .padding(-3)
                     } else {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.90), lineWidth: 2.0)
+                            .strokeBorder(ringColor, lineWidth: width)
                             .padding(-2)
                     }
                 }
             }
             .shadow(
-                color: isFocused ? accentColor.opacity(0.45) : .clear,
-                radius: 10,
+                color: (isFocused || isEditing) ? accentColor.opacity(isEditing ? 0.72 : 0.45) : .clear,
+                radius: isEditing ? 14 : 10,
                 x: 0,
                 y: 0
             )
             .shadow(
-                color: isFocused ? Color.black.opacity(0.35) : .clear,
+                color: (isFocused || isEditing) ? Color.black.opacity(0.35) : .clear,
                 radius: 6,
                 x: 0,
                 y: 3
             )
             .animation(.easeOut(duration: 0.12), value: isFocused)
+            .animation(.easeOut(duration: 0.12), value: isEditing)
     }
 }
 
 extension View {
-    func keyboardFocusRing(isFocused: Bool, accentColor: Color = .white, cornerRadius: CGFloat = 14, isCircle: Bool = false) -> some View {
+    func keyboardFocusRing(isFocused: Bool, isEditing: Bool = false, accentColor: Color = .white, cornerRadius: CGFloat = 14, isCircle: Bool = false) -> some View {
         modifier(KeyboardFocusRingModifier(
             isFocused: isFocused,
+            isEditing: isEditing,
             accentColor: accentColor,
             cornerRadius: cornerRadius,
             isCircle: isCircle

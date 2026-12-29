@@ -81,6 +81,8 @@ struct SmartNavContext {
 final class SmartKeyboardNav {
     var focusedId: String?
     var isActive = false
+    var isEditingWheel = false
+    private var wheelOriginalHue: Double?
     var contextProvider: (() -> SmartNavContext)?
     var shaderScrollTo: ((String) -> Void)?
     var profileScrollTo: ((String) -> Void)?
@@ -129,6 +131,8 @@ final class SmartKeyboardNav {
     func clearFocus() {
         isActive = false
         focusedId = nil
+        isEditingWheel = false
+        wheelOriginalHue = nil
     }
 
     func focus(_ id: String, ctx: SmartNavContext? = nil, scroll: Bool = true) {
@@ -202,7 +206,9 @@ final class SmartKeyboardNav {
         }
         switch focusedId {
         case SmartNavID.colourWheel:
-            return "←→ Hue ±5° (Shift ±15°)  •  ↑↓ navegar  •  Esc limpar"
+            return isEditingWheel
+                ? "Editando Hue: ←→↑↓ ±1° (Shift ±5°)  •  Enter fixar  •  Esc cancelar"
+                : "Enter editar ±1°  •  ←→ Hue ±5° (Shift ±15°)  •  ↑↓ navegar"
         case SmartNavID.whiteKelvin:
             return "←→ Kelvin ±5% (Shift ±15%)  •  ↑↓ navegar  •  Esc limpar"
         case SmartNavID.colourSaturation, SmartNavID.colourBrightness, SmartNavID.whiteBrightness:
@@ -345,6 +351,19 @@ final class SmartKeyboardNav {
             return true
         }
 
+        // Main window: cancels Hue-edit mode first (restoring original hue)
+        if isEditingWheel {
+            if let orig = wheelOriginalHue {
+                c.hue = orig
+                c.resetAutoHueCountdown()
+                c.commitCurrentState()
+            }
+            isEditingWheel = false
+            wheelOriginalHue = nil
+            focus(SmartNavID.colourWheel, ctx: ctx, scroll: false)
+            return true
+        }
+
         // Main window: if not on mode bar, return to active mode tab; otherwise clear focus ring
         if isActive, let current = focusedId, !current.hasPrefix("mode.") {
             focus(SmartNavID.mode(c.mode), ctx: ctx, scroll: false)
@@ -390,7 +409,19 @@ final class SmartKeyboardNav {
             }
             return true
         }
-        if current == SmartNavID.colourWheel || current == SmartNavID.colourSaturation || current == SmartNavID.colourBrightness ||
+        if current == SmartNavID.colourWheel {
+            if isEditingWheel {
+                isEditingWheel = false
+                wheelOriginalHue = nil
+                c.resetAutoHueCountdown()
+                c.commitCurrentState()
+            } else {
+                wheelOriginalHue = c.hue
+                isEditingWheel = true
+            }
+            return true
+        }
+        if current == SmartNavID.colourSaturation || current == SmartNavID.colourBrightness ||
             current == SmartNavID.whiteKelvin || current == SmartNavID.whiteBrightness {
             c.commitCurrentState()
             return true
@@ -567,6 +598,10 @@ final class SmartKeyboardNav {
             focus(initialTarget(ctx: ctx), ctx: ctx)
             return true
         }
+        if isEditingWheel {
+            isEditingWheel = false
+            wheelOriginalHue = nil
+        }
 
         if let sheet = activeSheet(for: c) {
             let order = linearOrder(for: sheet, ctx: ctx)
@@ -638,6 +673,18 @@ final class SmartKeyboardNav {
         let c = ctx.controller
         guard isActive, let current = focusedId else {
             focus(initialTarget(ctx: ctx), ctx: ctx)
+            return true
+        }
+
+        // Inline Hue-by-Hue editing mode: simple arrows step 1° (Shift = 5°)
+        if isEditingWheel && current == SmartNavID.colourWheel {
+            let sign = (dir == .right || dir == .up) ? 1.0 : -1.0
+            let step = isShift ? 5.0 : 1.0
+            var next = round(c.hue + sign * step).truncatingRemainder(dividingBy: 360.0)
+            if next < 0 { next += 360.0 }
+            c.hue = next
+            c.resetAutoHueCountdown()
+            c.commitCurrentState()
             return true
         }
 

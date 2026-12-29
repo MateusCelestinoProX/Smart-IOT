@@ -211,7 +211,24 @@ struct ContentView: View {
                         }
                     )
                     .frame(width: 204, height: 204)
-                    .keyboardFocusRing(isFocused: nav.isFocused(SmartNavID.colourWheel), accentColor: controller.swiftAccentColor, isCircle: true)
+                    .keyboardFocusRing(
+                        isFocused: nav.isFocused(SmartNavID.colourWheel),
+                        isEditing: nav.isEditingWheel,
+                        accentColor: controller.swiftAccentColor,
+                        isCircle: true
+                    )
+                    .overlay(alignment: .bottom) {
+                        if nav.isEditingWheel {
+                            Text("±1° • Enter fixar • Esc cancelar")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.black.opacity(0.65)))
+                                .overlay(Capsule().strokeBorder(controller.swiftAccentColor.opacity(0.75), lineWidth: 1))
+                                .offset(y: 10)
+                        }
+                    }
                     .padding(.top, 2)
 
                     BinauralSlider(
